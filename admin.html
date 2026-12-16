@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<title>NFSU2 drift: admin</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.45 system-ui, sans-serif; background: #111; color: #eee; max-width: 1000px; margin: 24px auto; padding: 0 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  .hint { color: #aaa; margin: 0 0 12px; }
+  label { display: block; margin: 10px 0 4px; color: #bbb; }
+  input[type=text], input[type=password], input[type=url] { width: 100%; max-width: 420px; padding: 7px 9px; border-radius: 6px;
+    border: 1px solid #333; background: #1a1a1a; color: #eee; font: inherit; box-sizing: border-box; }
+  button { padding: 7px 14px; border: 0; border-radius: 6px; font: inherit; cursor: pointer; background: #2a2a2a; color: #eee; font-weight: 600; }
+  button.main { background: #c8f088; color: #111; font-weight: 700; }
+  button.danger { background: #4a1f1f; color: #ffb0b0; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0 8px; }
+  #msg { margin-top: 10px; color: #c8f088; } #msg.err { color: #ff7a7a; }
+  table { width: 100%; border-collapse: collapse; background: #181818; border: 1px solid #2a2a2a; border-radius: 8px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #242424; }
+  th { color: #999; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  tr.pick { cursor: pointer; } tr.pick:hover td { background: #202020; } tr.on td { background: #23301a; }
+  td.muted, .muted { color: #888; }
+  code { font: 12px ui-monospace, "Cascadia Mono", Menlo, monospace; color: #bbb; }
+  #lines { font: 13px/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace; background: #0b0b0b; border: 1px solid #2a2a2a;
+    border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; max-height: 60vh; overflow: auto; }
+  #lines .t { color: #777; }
+  #lines .err { color: #ff7a7a; }
+</style>
+</head>
+<body>
+<h1>Admin του server της crew</h1>
+<p class="hint">Για όποιον τρέχει τον server: οι crews, τα μέλη τους και τα Live logs που στέλνουν οι επεκτάσεις.
+  Το όνομα και ο κωδικός admin ορίζονται με <code>tools/crew_admin.py set-password</code>. Ο κωδικός δεν φεύγει από
+  αυτόν τον υπολογιστή και δεν αποθηκεύεται: μένει μόνο όσο είναι ανοιχτή η σελίδα.</p>
+
+<form id="login">
+  <label for="server">Server</label>
+  <input type="url" id="server" placeholder="https://…" required>
+  <label for="adminName">Όνομα admin</label>
+  <input type="text" id="adminName" autocomplete="username" required>
+  <label for="adminPassword">Κωδικός admin</label>
+  <input type="password" id="adminPassword" autocomplete="current-password" required>
+  <div class="bar"><button class="main" type="submit">Σύνδεση</button></div>
+</form>
+<div id="msg"></div>
+
+<div id="main" hidden>
+  <div class="bar">
+    <button class="main" id="refresh">Ανανέωση</button>
+    <label style="display:flex;gap:6px;margin:0"><input type="checkbox" id="auto" checked> μόνο του κάθε 15 s</label>
+    <button id="logout">Έξοδος</button>
+  </div>
+  <h2>Crews</h2>
+  <table id="crews"><thead><tr><th>Κωδικός</th><th>Μέλη</th><th>Με log</th><th>Τελευταία φορά</th></tr></thead><tbody></tbody></table>
+  <div id="crewBox" hidden>
+    <h2 id="crewTitle"></h2>
+    <table id="people"><thead><tr><th>Όνομα</th><th>id</th><th>Φάνηκε</th><th>Όνομα δικό του</th><th>Log</th><th></th></tr></thead><tbody></tbody></table>
+    <h2 id="linesTitle" hidden></h2>
+    <div id="lines" hidden></div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script src="crew.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

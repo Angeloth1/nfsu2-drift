@@ -7,6 +7,11 @@
 //   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
 //   DELETE /crews/{code}/members/{id}.json     -> leave the crew; header X-Crew-Secret
 //                                                 (or X-Admin-Key: whoever runs the server removes any member)
+//   GET    /admin/crews.json                   -> the crews, with X-Admin-Key
+//   GET    /crews/{code}/logs.json             -> the Live logs the crew's extensions sent, with X-Admin-Key
+//
+// The admin key is the Worker secret ADMIN_KEY (tools/crew_admin.py set-password makes it from an admin name and a
+// password). Without it nobody is admin. An address that gives 10 wrong admin keys in an hour is locked out.
 //
 // Security model: see ../README.md. The crew code lets someone read and join a crew; an entry can be changed only
 // with the secret that first wrote it (the server keeps its SHA-256); one name per crew, first come first served;
@@ -16,6 +21,7 @@ import Crew from '../../crew.js';
 
 const CODE = '[0-9A-Z]{4}-[0-9A-Z]{4}';
 const LIST_RE = new RegExp(`^/crews/(${CODE})/members\\.json$`);
+const LOGS_RE = new RegExp(`^/crews/(${CODE})/logs\\.json$`);
 const MEMBER_RE = new RegExp(`^/crews/(${CODE})/members/([A-Za-z0-9_-]{1,32})\\.json$`);
 const SECRET_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const KINDS = new Set(['circuit', 'sprint', 'drag', 'drift', 'streetx', 'url']);
@@ -29,6 +35,13 @@ const NEW_CREWS_PER_HOUR = 10;   // per address
 const NEW_ENTRIES_PER_HOUR = 30; // per address: members added to any crew
 const WRONG_SECRETS_PER_HOUR = 10; // per address and member: then that address is locked out of that member for the hour
 const KEEP_DAYS = 30;
+const LOG_KEEP_DAYS = 7;         // Live log lines sent by the extensions
+const LOG_LINES = 200;           // kept per member
+const LOG_LINE_CHARS = 200;
+const LOG_LINES_PER_PUT = 30;
+const LOG_IDS = 24;              // members (or would-be members) with a log, per crew
+const LOG_SAVE_MS = 60 * 1000;   // new log lines are saved within a minute
+const WRONG_ADMIN_PER_HOUR = 10; // per address
 const NAME_HOLD_DAYS = 7;        // a name stays its first holder's until they leave or go this long without playing
 const SAVE_MS = 10 * 60 * 1000;  // live state (what a member is doing now) is saved at least this often
 const RATE = 5;                  // requests per second per address (per Worker instance), with bursts up to BURST
@@ -82,6 +95,19 @@ function cleanMember(m, arrived) {
            now: cleanNow(m.now, skew), best: cleanBest(m.best, skew) };
 }
 
+// Live log lines sent with a member: [{ a: ms ago, x: text }] -> [[server time, text]] (as clean_logs).
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+function cleanLogs(raw, arrived) {
+  const out = [];
+  if (!Array.isArray(raw)) return out;
+  for (const e of raw.slice(0, LOG_LINES_PER_PUT)) {
+    if (!obj(e) || typeof e.x !== 'string') continue;
+    const text = e.x.replace(CONTROL, ' ').trim().slice(0, LOG_LINE_CHARS);
+    if (text) out.push([arrived - int(e.a, 0, DAY_MS), text]);
+  }
+  return out;
+}
+
 async function sha256(text) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -98,11 +124,19 @@ export class CrewRoom extends DurableObject {
     super(ctx, env);
     this.holdMs = (parseFloat(env.NAME_HOLD_DAYS) || NAME_HOLD_DAYS) * DAY_MS;
     this.wrongs = new Map();         // `${address}|${id}` -> times of wrong secrets (a login guessed at, say)
+    this.logDirty = new Set();       // ids whose log changed since it was last saved
     this.ready = ctx.blockConcurrencyWhile(async () => {
       this.members = (await ctx.storage.get('members')) || {};
       this.owners = (await ctx.storage.get('owners')) || {};
+      this.code = (await ctx.storage.get('code')) || '';
+      this.logs = {};                // id -> { h: owner hash, n: name, u: last line's arrival, lines: [[t, text]] }
+      for (const [k, v] of await ctx.storage.list({ prefix: 'log:' })) this.logs[k.slice(4)] = v;
       this.savedAt = Date.now();
     });
+  }
+
+  directory() {
+    return this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('all'));
   }
 
   holdsName(id, m, at) {
@@ -112,20 +146,72 @@ export class CrewRoom extends DurableObject {
   // Saved now when something lasting changed (a best, a name, an owner); what a member is doing right now is
   // saved at most every 10 minutes: it is sent again every few seconds anyway.
   async save(lasting, at) {
-    if (!Object.keys(this.members).length) {
-      this.members = {}; this.owners = {};
+    if (!Object.keys(this.members).length && !Object.keys(this.logs).length) {
+      const code = this.code;
+      this.members = {}; this.owners = {}; this.code = ''; this.logDirty.clear();
       await this.ctx.storage.deleteAll();
+      if (code) await this.directory().remove(code);
       return;
     }
     if (!lasting && at - this.savedAt < SAVE_MS) return;
     await this.ctx.storage.put({ members: this.members, owners: this.owners });
+    await this.saveLogs();
     this.savedAt = at;
+  }
+
+  async saveLogs() {
+    if (!this.logDirty.size) return;
+    const puts = {}, dels = [];
+    for (const id of this.logDirty) {
+      if (this.logs[id]) puts['log:' + id] = this.logs[id]; else dels.push('log:' + id);
+    }
+    this.logDirty.clear();
+    if (Object.keys(puts).length) await this.ctx.storage.put(puts);
+    if (dels.length) await this.ctx.storage.delete(dels);
+  }
+
+  async alarm() {
+    await this.ready;
+    this.alarmSet = false;
+    await this.saveLogs();
+  }
+
+  // Live log lines under this id, if this secret wrote its log before (or it has none yet).
+  async keepLogs(code, id, name, lines, hash, at) {
+    if (!lines.length) return;
+    const e = this.logs[id];
+    if (e && !sameHash(e.h, hash)) return;
+    if (!e) {
+      const ids = Object.keys(this.logs);
+      if (ids.length >= LOG_IDS) {
+        const oldest = ids.reduce((a, b) => (this.logs[a].u <= this.logs[b].u ? a : b));
+        delete this.logs[oldest];
+        this.logDirty.add(oldest);
+      }
+    }
+    const entry = e || { h: hash, n: name, u: at, lines: [] };
+    entry.n = name; entry.u = at;
+    entry.lines = entry.lines.concat(lines).slice(-LOG_LINES);
+    this.logs[id] = entry;
+    this.logDirty.add(id);
+    if (this.code !== code) {                     // the first time this crew has something: the admin's list
+      this.code = code;
+      await this.ctx.storage.put('code', code);
+      await this.directory().add(code);
+    }
+    if (!this.alarmSet) {
+      this.alarmSet = true;
+      await this.ctx.storage.setAlarm(at + (parseInt(this.env.LOG_SAVE_MS, 10) || LOG_SAVE_MS));
+    }
   }
 
   prune(at) {
     let gone = false;
     for (const [id, m] of Object.entries(this.members)) {
       if ((m.updated || 0) < at - KEEP_DAYS * DAY_MS) { delete this.members[id]; delete this.owners[id]; gone = true; }
+    }
+    for (const [id, e] of Object.entries(this.logs)) {
+      if (e.u < at - LOG_KEEP_DAYS * DAY_MS) { delete this.logs[id]; this.logDirty.add(id); gone = true; }
     }
     return gone;
   }
@@ -146,6 +232,25 @@ export class CrewRoom extends DurableObject {
     const at = Date.now();
     if (this.prune(at)) await this.save(true, at);
     return this.listing(at);
+  }
+
+  // For the admin.
+  async crewLogs() {
+    await this.ready;
+    const at = Date.now(), out = {};
+    for (const [id, e] of Object.entries(this.logs)) {
+      out[id] = { name: e.n, age: Math.max(0, at - e.u), member: id in this.members,
+                  lines: e.lines.map(([t, x]) => [Math.max(0, at - t), x]) };
+    }
+    return out;
+  }
+  async summary() {
+    await this.ready;
+    const at = Date.now();
+    if (this.prune(at)) await this.save(true, at);
+    const last = Math.max(0, ...Object.values(this.members).map((m) => m.updated || 0),
+                          ...Object.values(this.logs).map((e) => e.u));
+    return { members: Object.keys(this.members).length, logs: Object.keys(this.logs).length, age: Math.max(0, at - last) };
   }
 
   locked(addr, id) {
@@ -179,12 +284,14 @@ export class CrewRoom extends DurableObject {
   }
 
   // Returns [status, body].
-  async put(id, member, hash, addr) {
+  async put(code, id, member, hash, addr, lines = []) {
     await this.ready;
     if (this.locked(addr, id)) return [429, { error: 'too many wrong secrets for this member, try again in an hour' }];
     let v = this.check(id, member, hash, Date.now());
     if (v.refused) {
       if (v.refused[0] === 403) this.wrong(addr, id);
+      // A player who cannot join (the name is taken, the crew is full) is what the logs are for.
+      if (v.refused[0] === 409) await this.keepLogs(code, id, member.name, lines, hash, Date.now());
       return v.refused;
     }
     if (v.newCrew || v.newEntry) {
@@ -205,6 +312,12 @@ export class CrewRoom extends DurableObject {
       || old.races !== member.races || old.roam !== member.roam || JSON.stringify(old.best) !== JSON.stringify(member.best);
     this.members[id] = member;
     this.owners[id] = hash;
+    await this.keepLogs(code, id, member.name, lines, hash, at);
+    if (this.code !== code) {
+      this.code = code;
+      await this.ctx.storage.put('code', code);
+      await this.directory().add(code);
+    }
     await this.save(lasting, at);
     return [200, { ok: true, members: this.listing(at) }];
   }
@@ -236,17 +349,39 @@ export class CrewRoom extends DurableObject {
 // ---- What one address made in the last hour ----
 
 export class Gate extends DurableObject {
-  async allow(what, perHour) {
-    const at = Date.now();
-    const made = ((await this.ctx.storage.get(what)) || []).filter((t) => at - t < 3600 * 1000);
-    if (made.length >= perHour) return false;
+  async recent(what, at) {
+    return ((await this.ctx.storage.get(what)) || []).filter((t) => at - t < 3600 * 1000);
+  }
+  async add(what, made, at) {
     made.push(at);
     await this.ctx.storage.put(what, made);
     await this.ctx.storage.setAlarm(at + 3600 * 1000);     // then forget this address
+  }
+  async allow(what, perHour) {
+    const at = Date.now(), made = await this.recent(what, at);
+    if (made.length >= perHour) return false;
+    await this.add(what, made, at);
     return true;
+  }
+  async over(what, perHour) {
+    return (await this.recent(what, Date.now())).length >= perHour;
+  }
+  async fail(what) {
+    const at = Date.now();
+    await this.add(what, await this.recent(what, at), at);
   }
   async alarm() {
     await this.ctx.storage.deleteAll();
+  }
+}
+
+// ---- The crews, for the admin ----
+
+export class Directory extends DurableObject {
+  async add(code) { await this.ctx.storage.put('c:' + code, Date.now()); }
+  async remove(code) { await this.ctx.storage.delete('c:' + code); }
+  async list() {
+    return [...(await this.ctx.storage.list({ prefix: 'c:', limit: 500 })).keys()].map((k) => k.slice(2));
   }
 }
 
@@ -288,23 +423,43 @@ export default {
     if (!allowed(addr, parseInt(env.BURST, 10) || BURST)) return reply(429, { error: 'slow down' });
     const path = url.search ? '' : url.pathname;
     const room = (code) => env.CREWS.get(env.CREWS.idFromName(code));
+    // The admin key, as a Worker secret (`wrangler secret put ADMIN_KEY`, or tools/crew_admin.py set-password).
+    // null when the request carries it, else the refusal.
+    const adminRefused = async () => {
+      const gate = env.GATES.get(env.GATES.idFromName(addr || 'unknown'));
+      if (await gate.over('admin', WRONG_ADMIN_PER_HOUR)) {
+        return reply(429, { error: 'too many wrong admin keys, try again in an hour' });
+      }
+      const given = request.headers.get('X-Admin-Key') || '';
+      const ok = !!env.ADMIN_KEY && env.ADMIN_KEY.length >= 32 && sameHash(await sha256(given), await sha256(env.ADMIN_KEY));
+      if (ok) return null;
+      await gate.fail('admin');
+      return reply(403, { error: 'wrong admin key' });
+    };
 
     if (request.method === 'GET' || request.method === 'HEAD') {
       if (path === '/' || path === '/health') return reply(200, { ok: true });
       const m = LIST_RE.exec(path);
-      if (!m) return reply(404, { error: 'not found' });
-      return reply(200, await room(m[1]).list());
+      if (m) return reply(200, await room(m[1]).list());
+      const logs = LOGS_RE.exec(path);
+      if (!logs && path !== '/admin/crews.json') return reply(404, { error: 'not found' });
+      const refused = await adminRefused();
+      if (refused) return refused;
+      if (logs) return reply(200, await room(logs[1]).crewLogs());
+      const out = {};
+      const codes = (await env.DIRECTORY.get(env.DIRECTORY.idFromName('all')).list()).slice(0, 200);
+      await Promise.all(codes.map(async (code) => { out[code] = await room(code).summary(); }));
+      return reply(200, out);
     }
     if (request.method !== 'PUT' && request.method !== 'DELETE') return reply(405, { error: 'not allowed' });
 
     const m = MEMBER_RE.exec(path);
     if (!m) return reply(404, { error: 'not found' });
-    // The admin key (a Worker secret, `wrangler secret put ADMIN_KEY`) removes any member: a name held by an install
-    // that was removed, or someone who should not be in a crew. Without the secret set, nobody can.
-    const adminKey = request.headers.get('X-Admin-Key');
-    if (adminKey !== null && request.method === 'DELETE') {
-      const ok = !!env.ADMIN_KEY && env.ADMIN_KEY.length >= 32 && sameHash(await sha256(adminKey), await sha256(env.ADMIN_KEY));
-      if (!ok) return reply(403, { error: 'wrong admin key' });
+    // The admin removes any member: a name held by an install that was removed, or someone who should not be in a
+    // crew. Without the secret set, nobody can.
+    if (request.headers.get('X-Admin-Key') !== null && request.method === 'DELETE') {
+      const refused = await adminRefused();
+      if (refused) return refused;
       const [status, body] = await room(m[1]).adminRemove(m[2]);
       return reply(status, body);
     }
@@ -322,14 +477,16 @@ export default {
     if (Number(length) > MAX_BODY) return reply(413, { error: 'too big' });
     const text = await request.text();
     if (text.length > MAX_BODY) return reply(413, { error: 'too big' });
-    let member;
+    let member, lines;
     try {
-      member = cleanMember(JSON.parse(text), Date.now());
+      const sent = JSON.parse(text);
+      member = cleanMember(sent, Date.now());
+      lines = member ? cleanLogs(obj(sent) ? sent.logs : null, member.updated) : [];
     } catch (_) {
       return reply(400, { error: 'not json' });
     }
     if (!member) return reply(400, { error: 'needs v, name and updated' });
-    const [status, body] = await room(code).put(id, member, hash, addr);
+    const [status, body] = await room(code).put(code, id, member, hash, addr, lines);
     return reply(status, body);
   },
 };

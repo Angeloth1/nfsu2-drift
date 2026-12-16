@@ -116,7 +116,7 @@ async function handle(ev) {
 // ---- Crew ----
 
 const crew = { member: null, dirty: true, lastPush: 0, lastSig: '', code: '', board: null, error: false,
-               errorText: '', online: '', connected: false, missing: '', adopted: '' };
+               errorText: '', online: '', connected: false, missing: '', adopted: '', logFrom: undefined };
 
 async function loadMember(name) {
   if (crew.member && crew.member.name === name) return crew.member;
@@ -171,6 +171,31 @@ async function leaveOldCrew(code, server, who) {
   await chrome.storage.local.remove('crewJoined');
 }
 
+// The Live log lines not sent to the crew server's admin yet (setting sendLogs), oldest first. The place up to which
+// lines were sent is { t, n }: the time of the last one, and how many lines of that same millisecond went.
+async function unsentLog(cfg) {
+  if (!cfg.sendLogs) {
+    if (crew.logFrom !== null) { crew.logFrom = null; await chrome.storage.local.remove('crewLogFrom'); }
+    return [];
+  }
+  const got = await chrome.storage.local.get(['log', 'crewLogFrom']);
+  let from = got.crewLogFrom;
+  if (!from || !Number.isFinite(from.t)) {          // from now on: never what was logged before it was turned on
+    from = { t: Date.now(), n: 0 };
+    await chrome.storage.local.set({ crewLogFrom: from });
+  }
+  crew.logFrom = from;
+  let same = 0;
+  return (got.log || []).filter((l) => l.t > from.t || (l.t === from.t && same++ >= from.n));
+}
+async function markLogSent(lines, count) {
+  if (!count || !crew.logFrom) return;
+  const from = crew.logFrom, last = lines[count - 1].t;
+  const n = (last === from.t ? from.n : 0) + lines.slice(0, count).filter((l) => l.t === last).length;
+  crew.logFrom = { t: last, n };
+  await chrome.storage.local.set({ crewLogFrom: crew.logFrom });
+}
+
 // Called by the game tab every 5 s, one request each time: send this player's state when it changed (the answer
 // carries the crew), else read the crew's.
 async function crewTick(msg) {
@@ -220,11 +245,15 @@ async function crewTick(msg) {
       crew.adopted = adopt;
     } catch (_) { /* the server does not answer: the push below says so */ }
   }
+  const unsent = await unsentLog(cfg).catch(() => []);
+  let packed = null;
   try {
-    const changed = crew.dirty || sig !== crew.lastSig;
+    const changed = crew.dirty || sig !== crew.lastSig || unsent.length > 0;
     if ((changed && ms - crew.lastPush >= PUSH_MIN_MS) || ms - crew.lastPush >= PUSH_MAX_MS) {
       m.updated = ms;
-      pushed = await Crew.push(fetch, cfg.crewServer, code, who, m);
+      packed = Crew.packBody(m, unsent, ms, code);
+      pushed = await Crew.push(fetch, cfg.crewServer, code, who, m, packed.body);
+      await markLogSent(unsent, packed.sent);
       Object.assign(crew, { lastPush: ms, lastSig: sig, dirty: false });
       await chrome.storage.local.set({ crewJoined: { code, server: cfg.crewServer, who } });
       await saveMember();
@@ -236,6 +265,7 @@ async function crewTick(msg) {
     const online = crew.board.playing.map((p) => p.name).sort().join(', ');
     if (online !== crew.online) { log(`Crew online: ${online || 'κανείς'}`); crew.online = online; }
   } catch (e) {
+    if (e && e.status === 409 && packed) await markLogSent(unsent, packed.sent).catch(() => {});   // kept all the same
     const text = String(e && e.message || e);
     if (!crew.error || text !== crew.errorText) log(`Crew: ΣΦΑΛΜΑ με τον server (${text})`);
     crew.error = true; crew.errorText = text;

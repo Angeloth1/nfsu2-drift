@@ -1,52 +1,120 @@
 #!/usr/bin/env python3
-"""The crew server's admin: see a crew's members and remove one.
+"""The crew server's admin: set the admin name and password, see the crews, their members and their Live logs,
+remove a member.
 
-  python3 tools/crew_admin.py SERVER CODE                  the members: id, name, last seen, whether they hold the name
-  python3 tools/crew_admin.py SERVER CODE --remove NAME    remove a member (by name, or by id)
+  python3 tools/crew_admin.py set-password                set the admin name and password on the Cloudflare server
+  python3 tools/crew_admin.py set-password --print        ... or print the key for crew_server.py (CREW_ADMIN_KEY)
+  python3 tools/crew_admin.py SERVER                       the crews
+  python3 tools/crew_admin.py SERVER CODE                  a crew's members: id, name, last seen, whether they hold the name
+  python3 tools/crew_admin.py SERVER CODE --logs [WHO]     the Live logs the crew's extensions sent (of one, by name or id)
+  python3 tools/crew_admin.py SERVER CODE --remove WHO     remove a member (by name or id), e.g. a name held by an install
+                                                           that was removed
 
-For a name held by an install that was removed (its secret is gone with it), or someone who should not be in the crew.
-The admin key is read from the CREW_ADMIN_KEY environment variable, else from ~/.config/nfsu2-drift/admin-key. On
-Cloudflare it is the Worker secret ADMIN_KEY (`npx wrangler secret put ADMIN_KEY`); for crew_server.py, the server's
-own CREW_ADMIN_KEY.
+The admin key is made from the admin name and the password, the same way as a player's login (PBKDF2, see crew.js):
+the server keeps only the key, never the password. The admin page of the extension (Live log -> Admin) asks for the
+same name and password. Here they are asked for, or the key is read from the CREW_ADMIN_KEY environment variable.
 """
-import argparse, json, os, re, sys, urllib.error, urllib.request
+import argparse, base64, getpass, hashlib, json, os, re, subprocess, sys, time, unicodedata, urllib.error, urllib.request
 
-KEY_FILE = os.path.expanduser('~/.config/nfsu2-drift/admin-key')
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'server'))
+from crew_server import name_key  # noqa: E402  (the same names rule as the extension)
+
+LOGIN_ITERATIONS = 210000     # as crew.js
+CODE = re.compile(r'[0-9A-Z]{4}-[0-9A-Z]{4}')
+
+
+def derive_key(name, password, iterations=LOGIN_ITERATIONS):
+    """The secret crew.js deriveLogin makes from a name and a password."""
+    salt = f'nfsu2-crew-login|{name_key(name)}'.encode()
+    bits = hashlib.pbkdf2_hmac('sha256', unicodedata.normalize('NFC', password).encode(), salt, iterations, 32)
+    return base64.urlsafe_b64encode(bits).rstrip(b'=').decode()
+
+
+def ask_key(twice=False):
+    name = input('admin name: ').strip()
+    if not name:
+        sys.exit('no name')
+    password = getpass.getpass('admin password: ')
+    if len(password) < 10:
+        sys.exit('the admin password needs at least 10 characters')
+    if twice and getpass.getpass('again: ') != password:
+        sys.exit('the two passwords differ')
+    return derive_key(name, password)
 
 
 def admin_key():
     key = os.environ.get('CREW_ADMIN_KEY', '').strip()
-    if not key and os.path.exists(KEY_FILE):
-        with open(KEY_FILE) as f:
-            key = f.read().strip()
-    if len(key) < 32:
-        sys.exit(f'no admin key: set CREW_ADMIN_KEY or put it in {KEY_FILE}')
-    return key
+    return key if len(key) >= 32 else ask_key()
 
 
-def members(server, code):
-    with urllib.request.urlopen(f'{server}/crews/{code}/members.json', timeout=10) as r:
-        return json.loads(r.read()) or {}
+def set_password(print_only):
+    key = ask_key(twice=True)
+    if print_only:
+        print(f"export CREW_ADMIN_KEY='{key}'      # in the environment of crew_server.py")
+        return
+    cf = os.path.join(HERE, '..', 'server', 'cloudflare')
+    print('putting it on the Cloudflare server (npx wrangler secret put ADMIN_KEY) ...')
+    r = subprocess.run(['npx', 'wrangler', 'secret', 'put', 'ADMIN_KEY'], cwd=cf, input=key, text=True)
+    if r.returncode:
+        sys.exit('wrangler failed: is it logged in (npx wrangler login)?')
+    print('done: the admin page of the extension (Live log -> Admin) logs in with this name and password')
+
+
+def get(server, path, key=None):
+    req = urllib.request.Request(server + path, headers={'X-Admin-Key': key} if key else {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read()) or {}
+    except urllib.error.HTTPError as e:
+        sys.exit(f'refused: {e.code} {e.read().decode(errors="replace")}')
+
+
+def ago(ms):
+    s = round((ms or 0) / 1000)
+    return f'{s} s' if s < 120 else f'{s // 60} min' if s < 7200 else f'{s // 3600} h'
 
 
 def main():
+    if sys.argv[1:2] == ['set-password']:
+        ap = argparse.ArgumentParser(prog='crew_admin.py set-password')
+        ap.add_argument('--print', action='store_true', help='print the key for crew_server.py instead')
+        return set_password(ap.parse_args(sys.argv[2:]).print)
+
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('server', help='e.g. https://nfsu2-crew.example.workers.dev')
-    ap.add_argument('code', help='the crew code, e.g. 7K2Q-M9XD')
-    ap.add_argument('--remove', metavar='NAME_OR_ID', help='remove this member')
+    ap.add_argument('code', nargs='?', help='a crew code, e.g. 7K2Q-M9XD')
+    ap.add_argument('--logs', nargs='?', const='', metavar='WHO', help="the crew's Live logs (or one member's)")
+    ap.add_argument('--remove', metavar='WHO', help='remove this member (name or id)')
     a = ap.parse_args()
-    server, code = a.server.rstrip('/'), a.code.strip().upper()
-    if not re.fullmatch(r'[0-9A-Z]{4}-[0-9A-Z]{4}', code):
+    server = a.server.rstrip('/')
+
+    if not a.code:
+        crews = get(server, '/admin/crews.json', admin_key())
+        if not crews:
+            print('no crews')
+        for code, s in sorted(crews.items(), key=lambda x: x[1].get('age', 0)):
+            print(f'{code}  {s.get("members", 0):>2} members  {s.get("logs", 0):>2} logs  last {ago(s.get("age"))} ago')
+        return
+    code = a.code.strip().upper()
+    if not CODE.fullmatch(code):
         sys.exit('the code looks like 7K2Q-M9XD')
 
-    crew = members(server, code)
+    crew = get(server, f'/crews/{code}/members.json')
+    if a.logs is not None:
+        logs = get(server, f'/crews/{code}/logs.json', admin_key())
+        for mid, l in sorted(logs.items(), key=lambda x: -x[1].get('age', 0)):
+            if a.logs and a.logs not in (mid, l.get('name')):
+                continue
+            print(f'== {l.get("name")} ({mid}){"" if l.get("member") else ", not in the crew"}')
+            for t, text in l.get('lines', []):
+                print(time.strftime('%d/%m %H:%M:%S', time.localtime(time.time() - t / 1000)), text)
+        return
     if not a.remove:
         if not crew:
             print('the crew is empty')
         for mid, m in sorted(crew.items(), key=lambda x: x[1].get('age', 0)):
-            age = round((m.get('age') or 0) / 1000)
-            seen = f'{age} s' if age < 120 else f'{age // 60} min' if age < 7200 else f'{age // 3600} h'
-            print(f'{mid}  {m.get("name", ""):<24}  seen {seen} ago  {"holds the name" if m.get("claimed") else ""}')
+            print(f'{mid}  {m.get("name", ""):<24}  seen {ago(m.get("age"))} ago  {"holds the name" if m.get("claimed") else ""}')
         return
 
     target = a.remove if a.remove in crew else None

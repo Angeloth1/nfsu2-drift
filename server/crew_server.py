@@ -12,16 +12,22 @@ else 8787. The crews are kept in --file (default crews.json beside this script, 
                                                 and "claimed": whether it holds its name)
   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
   DELETE /crews/{code}/members/{id}.json     -> leave the crew; header X-Crew-Secret
-                                                (or X-Admin-Key, the key in the CREW_ADMIN_KEY environment variable:
-                                                whoever runs the server removes any member)
+                                                (or X-Admin-Key: whoever runs the server removes any member)
+  GET    /admin/crews.json                   -> the crews, with X-Admin-Key
+  GET    /crews/{code}/logs.json             -> the Live logs the crew's extensions sent, with X-Admin-Key
+
+The admin key is the CREW_ADMIN_KEY environment variable (tools/crew_admin.py set-password makes it from an admin
+name and a password). Without it nobody is admin. An address that gives 10 wrong admin keys in an hour is locked out.
 
 Security model:
-- The crew code (8 random characters) is what lets someone read a crew. There is no listing of crews.
+- The crew code (8 random characters) is what lets someone read a crew. Only the admin can list crews.
 - A member entry belongs to whoever first wrote it with a secret (X-Crew-Secret, 32+ random characters made by the
   extension). Only the same secret can change or delete it. The server keeps a SHA-256 of it, never the secret.
 - One name per crew, first come first served (409 "name taken"): names that differ only in case, accents,
   symbols or look-alike letters count as the same. A name is freed when its holder leaves the crew or does not
   play for 7 days.
+- Each extension may send its Live log with its updates (the player can turn this off): lines of text, bounded
+  in number and length, kept 7 days, readable only with the admin key.
 - Members are rebuilt field by field from what the extension sends (unknown fields are dropped, strings and numbers
   are bounded), so nobody can store anything but a scoreboard entry. Never a position on the map.
 - Times are the server's: "updated" is set on arrival and a member's clock offset is taken out of its race start,
@@ -49,6 +55,12 @@ NEW_CREWS_PER_HOUR = 10      # per address
 NEW_ENTRIES_PER_HOUR = 30    # per address: members added to any crew
 WRONG_SECRETS_PER_HOUR = 10  # per address and entry: then that address is locked out of that entry for the hour
 KEEP_DAYS = 30
+LOG_KEEP_DAYS = 7            # Live log lines sent by the extensions
+LOG_LINES = 200              # kept per member
+LOG_LINE_CHARS = 200
+LOG_LINES_PER_PUT = 30
+LOG_IDS = 24                 # members (or would-be members) with a log, per crew
+WRONG_ADMIN_PER_HOUR = 10    # per address
 NAME_HOLD_DAYS = 7           # a name stays its first holder's until they leave or go this long without playing
 FLUSH_S = 5
 RATE = 5                     # requests per second per address, with bursts up to BURST
@@ -126,6 +138,23 @@ def clean_member(m, arrived):
             'now': clean_now(m.get('now'), skew), 'best': clean_best(m.get('best'), skew)}
 
 
+_CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+
+
+def clean_logs(raw, arrived):
+    """Live log lines sent with a member: [{"a": ms ago, "x": text}] -> [[server time, text]]."""
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for e in raw[:LOG_LINES_PER_PUT]:
+        if not isinstance(e, dict) or not isinstance(e.get('x'), str):
+            continue
+        text = _CONTROL.sub(' ', e['x']).strip()[:LOG_LINE_CHARS]
+        if text:
+            out.append([arrived - _int(e.get('a'), 0, 86400 * 1000), text])
+    return out
+
+
 # One name per crew. Two names are the same when they differ only in case, accents, spaces or symbols, or in
 # letters that look alike (Greek or Cyrillic letters that look Latin, I l 1 i, O 0). crew.js has the same rule.
 LOOKS = 'αβγεζηικμνοπρτυχωςавекмнорстухіјѕһԁӏi10'
@@ -151,12 +180,13 @@ class Store:
     def __init__(self, path, max_crews, hold_days=NAME_HOLD_DAYS):
         self.path, self.max_crews, self.hold_ms = path, max_crews, hold_days * 86400 * 1000
         self.lock, self.dirty = threading.Lock(), False
-        self.crews, self.owners = {}, {}
+        self.crews, self.owners, self.logs = {}, {}, {}
         if path and os.path.exists(path):
             with open(path) as f:
                 data = json.load(f)
             if isinstance(data, dict) and data.get('v') == 2:
                 self.crews, self.owners = data.get('crews') or {}, data.get('owners') or {}
+                self.logs = data.get('logs') or {}
             elif isinstance(data, dict):                     # the first format: crews only, nobody owns an entry
                 self.crews = data
 
@@ -214,6 +244,41 @@ class Store:
             self.dirty = True
         return None
 
+    def add_logs(self, code, key, name, lines, secret, at):
+        """Keeps Live log lines under this id, if this secret wrote its log before (or it has none yet)."""
+        if not lines:
+            return
+        h = secret_hash(secret)
+        with self.lock:
+            if code not in self.crews:
+                return
+            logs = self.logs.setdefault(code, {})
+            entry = logs.get(key)
+            if entry and not hmac.compare_digest(entry['h'], h):
+                return
+            if not entry:
+                if len(logs) >= LOG_IDS:
+                    del logs[min(logs, key=lambda k: logs[k]['u'])]
+                entry = logs[key] = {'h': h, 'n': name, 'u': at, 'lines': []}
+            entry.update(n=name, u=at)
+            entry['lines'] = (entry['lines'] + lines)[-LOG_LINES:]
+            self.dirty = True
+
+    def crew_logs(self, code, at):
+        with self.lock:
+            crew, logs = self.crews.get(code, {}), self.logs.get(code, {})
+            return {key: {'name': e['n'], 'age': max(0, at - e['u']), 'member': key in crew,
+                          'lines': [[max(0, at - t), x] for t, x in e['lines']]} for key, e in logs.items()}
+
+    def crew_list(self, at):
+        with self.lock:
+            out = {}
+            for code in set(self.crews) | set(self.logs):
+                crew, logs = self.crews.get(code, {}), self.logs.get(code, {})
+                last = max([m.get('updated') or 0 for m in crew.values()] + [e['u'] for e in logs.values()] + [0])
+                out[code] = {'members': len(crew), 'logs': len(logs), 'age': max(0, at - last)}
+            return out
+
     def admin_delete(self, code, key):
         with self.lock:
             if key not in self.crews.get(code, {}):
@@ -241,17 +306,25 @@ class Store:
         self.dirty = True
 
     def prune(self, at):
-        cutoff = at - KEEP_DAYS * 86400 * 1000
+        cutoff, log_cutoff = at - KEEP_DAYS * 86400 * 1000, at - LOG_KEEP_DAYS * 86400 * 1000
         with self.lock:
             for code in list(self.crews):
                 for key in [k for k, m in self.crews[code].items() if (m.get('updated') or 0) < cutoff]:
                     self._drop(code, key)
+            for code in list(self.logs):
+                logs = self.logs[code]
+                for key in [k for k, e in logs.items() if e['u'] < log_cutoff]:
+                    del logs[key]
+                    self.dirty = True
+                if not logs:
+                    del self.logs[code]
 
     def flush(self):
         with self.lock:
             if not (self.path and self.dirty):
                 return
-            text = json.dumps({'v': 2, 'crews': self.crews, 'owners': self.owners}, separators=(',', ':'))
+            text = json.dumps({'v': 2, 'crews': self.crews, 'owners': self.owners, 'logs': self.logs},
+                              separators=(',', ':'))
             self.dirty = False
         tmp = self.path + '.tmp'
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # codes inside: readable by us only
@@ -276,14 +349,14 @@ class Limiter:
             self.buckets[addr] = (tokens - 1 if ok else tokens, t)
             return ok
 
-    def locked(self, addr, entry):
-        """Whether this address gave too many wrong secrets for this entry in the last hour."""
+    def locked(self, addr, entry, limit=WRONG_SECRETS_PER_HOUR):
+        """Whether this address gave too many wrong secrets for this entry (or admin keys) in the last hour."""
         t = time.monotonic()
         with self.lock:
             q = self.made.get((addr, 'wrong', entry))
             while q and t - q[0] > 3600:
                 q.popleft()
-            return bool(q) and len(q) >= WRONG_SECRETS_PER_HOUR
+            return bool(q) and len(q) >= limit
 
     def wrong(self, addr, entry):
         with self.lock:
@@ -363,15 +436,34 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', '0')
         self.end_headers()
 
+    def admin_ok(self):
+        """Whether the request carries the admin key; when not, the refusal is sent."""
+        addr = self.addr()
+        if self.limiter.locked(addr, 'admin', WRONG_ADMIN_PER_HOUR):
+            self.reply(429, {'error': 'too many wrong admin keys, try again in an hour'})
+            return False
+        key, given = os.environ.get('CREW_ADMIN_KEY', ''), self.headers.get('X-Admin-Key') or ''
+        if len(key) < 32 or not hmac.compare_digest(secret_hash(given), secret_hash(key)):
+            self.limiter.wrong(addr, 'admin')
+            self.reply(403, {'error': 'wrong admin key'})
+            return False
+        return True
+
     def do_GET(self):
         if self.limited():
             return
         if self.path in ('/', '/health'):
             return self.reply(200, {'ok': True})
         m = re.fullmatch(rf'/crews/({CODE})/members\.json', self.path)
-        if not m:
-            return self.reply(404, {'error': 'not found'})
-        self.reply(200, self.store.members(m.group(1), now_ms()))
+        if m:
+            return self.reply(200, self.store.members(m.group(1), now_ms()))
+        logs = re.fullmatch(rf'/crews/({CODE})/logs\.json', self.path)
+        if logs or self.path == '/admin/crews.json':
+            if not self.admin_ok():
+                return
+            return self.reply(200, self.store.crew_logs(logs.group(1), now_ms()) if logs
+                              else self.store.crew_list(now_ms()))
+        self.reply(404, {'error': 'not found'})
 
     def do_PUT(self):
         if self.limited():
@@ -388,7 +480,8 @@ class Handler(BaseHTTPRequestHandler):
         if int(length) > MAX_BODY:
             return self.reply(413, {'error': 'too big'})
         try:
-            member = clean_member(json.loads(self.rfile.read(int(length))), now_ms())
+            body = json.loads(self.rfile.read(int(length)))
+            member = clean_member(body, now_ms())
         except Exception:                                    # not JSON, nested too deep, cut short
             return self.reply(400, {'error': 'not json'})
         if not member:
@@ -402,6 +495,9 @@ class Handler(BaseHTTPRequestHandler):
                 return 429, 'too many new members from this address'
             return None
         refused = self.store.put(code, key, member, secret, gate)
+        if not refused or refused[0] == 409:    # a player who cannot join (name taken) is what the logs are for
+            self.store.add_logs(code, key, member['name'], clean_logs(body.get('logs'), member['updated']), secret,
+                                member['updated'])
         if refused:
             if refused[0] == 403:
                 self.limiter.wrong(addr, (code, key))
@@ -411,14 +507,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if self.limited():
             return
-        admin = self.headers.get('X-Admin-Key')
-        if admin is not None:
+        if self.headers.get('X-Admin-Key') is not None:
             m = re.fullmatch(rf'/crews/({CODE})/members/({KEY})\.json', self.path)
             if not m:
                 return self.reply(404, {'error': 'not found'})
-            key = os.environ.get('CREW_ADMIN_KEY', '')
-            if len(key) < 32 or not hmac.compare_digest(secret_hash(admin), secret_hash(key)):
-                return self.reply(403, {'error': 'wrong admin key'})
+            if not self.admin_ok():
+                return
             refused = self.store.admin_delete(m.group(1), m.group(2))
             if refused:
                 return self.reply(refused[0], {'error': refused[1]})

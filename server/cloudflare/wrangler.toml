@@ -13,6 +13,14 @@ class_name = "CrewRoom"
 name = "GATES"
 class_name = "Gate"
 
+[[durable_objects.bindings]]       # the list of crews, for the admin
+name = "DIRECTORY"
+class_name = "Directory"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["CrewRoom", "Gate"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Directory"]

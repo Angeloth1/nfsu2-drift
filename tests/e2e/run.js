@@ -17,7 +17,7 @@ function extensionCopy() {
   const dir = path.join(tmp, 'ext');
   fs.mkdirSync(dir);
   for (const f of ['manifest.json', 'config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js',
-                   'format.js', 'sample.js', 'options.html', 'options.js', 'log.html', 'log.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+                   'format.js', 'sample.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html', 'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
   // The settings a player would type in the options page, and access to the local crew server.
   const cfg = fs.readFileSync(path.join(dir, 'config.js'), 'utf8')
     .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}'`);
@@ -50,9 +50,12 @@ s.serve_forever()`;
   procs.push(spawn('python3', ['-c', py], { stdio: 'ignore' }));
 }
 
+const ADMIN_NAME = 'e2e-admin', ADMIN_PASSWORD = 'e2e admin password';
+let ADMIN_KEY = '';
 async function seedCrew() {
+  ADMIN_KEY = (await require(path.join(ROOT, 'crew.js')).deriveLogin(ADMIN_NAME, ADMIN_PASSWORD)).secret;
   procs.push(spawn('python3', [path.join(ROOT, 'server', 'crew_server.py'), '--host', '127.0.0.1', '--port', String(CREW_PORT),
-    '--file', ''], { stdio: 'ignore' }));
+    '--file', ''], { stdio: 'ignore', env: { ...process.env, CREW_ADMIN_KEY: ADMIN_KEY } }));
   await sleep(800);
   const now = Date.now();
   const day = require(path.join(ROOT, 'crew.js')).sessionDay(now);
@@ -240,6 +243,43 @@ function chrome() {
     const shot2 = await cdp('Page.captureScreenshot', { format: 'png' }, sessionId);
     fs.writeFileSync(out.replace(/\.png$/, '-moved.png'), Buffer.from(shot2.data, 'base64'));
     console.log('ok   the board is a window: dragged, resized to', kept.crewScale + '%, kept there; the game saw no clicks');
+
+    // The Live log goes with the updates to the crew server, where only the admin reads it: through the admin page.
+    let mine = [];
+    for (let i = 0; i < 25 && !mine.some((x) => /μετακινήθηκε/.test(x)); i++) {
+      await sleep(1000);
+      const logs = await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/logs.json`,
+        { headers: { 'X-Admin-Key': ADMIN_KEY } })).json();
+      mine = Object.values(logs).filter((l) => l.name === 'Alex').flatMap((l) => l.lines.map(([, x]) => x));
+    }
+    assert.ok(mine.some((x) => /Crew online: .*Alex/.test(x)), 'the log reached the server: ' + mine.join(' | '));
+    assert.ok(mine.some((x) => /μετακινήθηκε/.test(x)), 'and keeps coming');
+    const adm = await cdp('Target.createTarget', { url: `chrome-extension://${id}/admin.html` });
+    const as = await cdp('Target.attachToTarget', { targetId: adm.targetId, flatten: true });
+    await sleep(1000);
+    const inAdmin = async (expr) => (await cdp('Runtime.evaluate', { expression: expr, returnByValue: true,
+      awaitPromise: true, userGesture: true }, as.sessionId)).result.value;
+    await inAdmin(`document.getElementById('server').value = 'http://127.0.0.1:${CREW_PORT}';
+      document.getElementById('adminName').value = ${JSON.stringify(ADMIN_NAME)};
+      document.getElementById('adminPassword').value = ${JSON.stringify(ADMIN_PASSWORD)};
+      document.querySelector('#login button').click()`);
+    let crewsText = '';
+    for (let i = 0; i < 20 && !crewsText.includes(CODE); i++) {
+      await sleep(250);
+      crewsText = await inAdmin("document.getElementById('main').hidden ? document.getElementById('msg').textContent : document.getElementById('crews').innerText");
+    }
+    assert.match(crewsText, new RegExp(CODE), crewsText);
+    await inAdmin(`[...document.querySelectorAll('#crews tbody tr')].find((r) => r.cells[0].textContent === '${CODE}').click()`);
+    await sleep(800);
+    const people = await inAdmin("document.getElementById('people').innerText");
+    assert.match(people, /Alex[\s\S]*Dimitris|Dimitris[\s\S]*Alex/, people);
+    await inAdmin(`[...document.querySelectorAll('#people tbody tr')].find((r) => r.cells[0].textContent === 'Alex' && !/0 γραμμές/.test(r.innerText)).click()`);
+    await sleep(300);
+    const shown = await inAdmin("document.getElementById('lines').innerText");
+    assert.match(shown, /Ο πίνακας της crew μετακινήθηκε/, shown);       // logged after the login, so under its id
+    const shot3 = await cdp('Page.captureScreenshot', { format: 'png' }, as.sessionId);
+    fs.writeFileSync(out.replace(/\.png$/, '-admin.png'), Buffer.from(shot3.data, 'base64'));
+    console.log('ok   the Live log reaches the server, and the admin page shows it after the admin logs in');
   } catch (e) {
     console.log('FAIL', e.stack);
     process.exitCode = 1;

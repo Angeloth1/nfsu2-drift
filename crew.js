@@ -261,23 +261,45 @@
     const raw = await res.json();
     return cleanMembers(toLocalClock(raw && typeof raw === 'object' ? raw : {}, Date.now()));
   }
-  async function push(fetchFn, server, code, who, member) {
+  // Live log lines that go with a member update, for the server's admin (the player can turn this off): the oldest
+  // unsent first, as many as fit in one request. Discord webhooks and other crews' codes are taken out.
+  const MAX_BODY = 8000;
+  const WEBHOOK_RE = /https?:\/\/(?:[\w-]+\.)*discord(?:app)?\.com\/api\/webhooks\/\S*/gi;
+  const CODE_RE = /\b[0-9A-Z]{4}-[0-9A-Z]{4}\b/g;
+  function scrubLog(text, code) {
+    return String(text).replace(WEBHOOK_RE, '[webhook]').replace(CODE_RE, (c) => (c === code ? c : '****-****'))
+      .slice(0, 200);
+  }
+  function packBody(member, lines, now, code) {
+    const enc = new TextEncoder(), out = [];
+    let size = enc.encode(JSON.stringify(member)).length + 12;
+    for (const l of (lines || []).slice(0, 30)) {
+      const e = { a: Math.max(0, now - (Number(l.t) || now)), x: scrubLog(l.text, code) };
+      const add = enc.encode(JSON.stringify(e)).length + 1;
+      if (size + add > MAX_BODY) break;
+      out.push(e); size += add;
+    }
+    return { body: JSON.stringify(out.length ? { ...member, logs: out } : member), sent: out.length };
+  }
+
+  // body: the member as JSON, with log lines (packBody); else the member alone.
+  async function push(fetchFn, server, code, who, member, body) {
     const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'PUT', credentials: 'omit',
-      headers: { 'Content-Type': 'application/json', 'X-Crew-Secret': who.secret }, body: JSON.stringify(member) }));
+      headers: { 'Content-Type': 'application/json', 'X-Crew-Secret': who.secret }, body: body || JSON.stringify(member) }));
     if (res.status === 403) throw new Error('crew push 403: η θέση σου στην crew ανήκει σε άλλον');
     if (res.status === 409) {
       const why = await res.json().then((j) => j && j.error, () => '');
-      if (why === 'name taken') {
-        const e = new Error(`το όνομα «${member.name}» το έχει ήδη άλλος στην crew: διάλεξε άλλο στις ρυθμίσεις`);
-        e.nameTaken = true;
-        throw e;
-      }
-      throw new Error(why === 'the crew is full' ? 'η crew είναι γεμάτη (16 μέλη)' : 'crew push 409');
+      const e = why === 'name taken'
+        ? new Error(`το όνομα «${member.name}» το έχει ήδη άλλος στην crew: διάλεξε άλλο στις ρυθμίσεις`)
+        : new Error(why === 'the crew is full' ? 'η crew είναι γεμάτη (16 μέλη)' : 'crew push 409');
+      e.nameTaken = why === 'name taken';
+      e.status = 409;          // the server kept the log lines all the same
+      throw e;
     }
     if (!res.ok) throw new Error(`crew push ${res.status}`);
     // The server answers with the crew as it is now, which saves a pull.
-    const body = await res.json().catch(() => null);
-    return body && obj(body.members) ? cleanMembers(toLocalClock(body.members, Date.now())) : null;
+    const got = await res.json().catch(() => null);
+    return got && obj(got.members) ? cleanMembers(toLocalClock(got.members, Date.now())) : null;
   }
   // Leaving a crew deletes this player's entry from it.
   async function leave(fetchFn, server, code, who) {
@@ -296,7 +318,7 @@
   }
 
   const api = { ONLINE_MS, SAME_RACE_MS, codeOk, normCode, newCode, nameKey, nameHolder, newIdentity, identityOk,
-                LOGIN_MIN, deriveLogin, mergeMember,
+                LOGIN_MIN, deriveLogin, mergeMember, packBody, scrubLog,
                 randomToken, sessionDay,
                 nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
                 serverOk, forWidget, WIDGET_MSG };

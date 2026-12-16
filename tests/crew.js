@@ -8,6 +8,7 @@ const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const C = require('../crew.js');
+const Admin = require('./admin_checks.js');
 
 let passed = 0;
 async function test(name, fn) {
@@ -81,6 +82,25 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     assert.ok(C.mergeMember(local, remote));
     assert.deepStrictEqual([local.races, local.roam, local.best['4105|3|0'].s, local.best['9001|2|0'].s], [4, 9000, 640000, 120000]);
     assert.ok(!C.mergeMember(local, { ...remote, day: '2001-01-01' }), 'another evening is not merged');
+  });
+
+  await test('login: the admin tool makes the same key from a name and a password as the extension', async () => {
+    const py = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); from crew_admin import derive_key;'
+      + ' print(derive_key(sys.argv[2], sys.argv[3]))', path.join(__dirname, '..', 'tools'), 'Νίκος-admin', 'σωστό άλογο μπαταρία'],
+      { encoding: 'utf8' });
+    assert.strictEqual(py.stdout.trim(), (await C.deriveLogin('Νίκος-admin', 'σωστό άλογο μπαταρία')).secret, py.stderr);
+  });
+
+  await test('log lines: as many as fit in one update, webhooks and other crews\' codes taken out', () => {
+    const m = C.emptyMember('Alex', T0);
+    const lines = Array.from({ length: 80 }, (_, i) => ({ t: T0 - i, text: 'Ο πίνακας της crew '.repeat(12) + i }));
+    const { body, sent } = C.packBody(m, lines, T0, '7K2Q-M9XD');
+    assert.ok(sent > 5 && sent <= 30, String(sent));
+    assert.ok(new TextEncoder().encode(body).length <= 8000);
+    assert.deepStrictEqual(JSON.parse(body).logs.length, sent);
+    assert.strictEqual(C.packBody(m, [], T0, '7K2Q-M9XD').body, JSON.stringify(m));
+    assert.strictEqual(C.scrubLog('crew 7K2Q-M9XD, old AAAA-BBBB, https://discordapp.com/api/webhooks/1/x?y', '7K2Q-M9XD'),
+      'crew 7K2Q-M9XD, old ****-****, [webhook]');
   });
 
   await test('names: the extension and the server compare names the same way', () => {
@@ -328,6 +348,16 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, c3)), [ALEX.id]);
       assert.strictEqual((await fetch(u, { method: 'DELETE', headers: { 'X-Admin-Key': ADMIN } })).status, 404);
     });
+    await test('server: Live logs go with the updates and only the admin reads them; the admin tool shows them', async () => {
+      const ids = await Admin.logsReachOnlyTheAdmin(base, ADMIN, 'LOGS-0001');
+      const tool = (...args) => spawnSync('python3', [path.join(__dirname, '..', 'tools', 'crew_admin.py'), base, ...args],
+        { encoding: 'utf8', env: { ...process.env, CREW_ADMIN_KEY: ADMIN } });
+      assert.match(tool().stdout, /LOGS-0001\s+1 members\s+2 logs/);
+      const out = tool('LOGS-0001', '--logs', 'Logger').stdout;
+      assert.match(out, new RegExp(`== Logger \\(${ids.A.id}\\)\\n.*Crew: ΣΦΑΛΜΑ με τον server`));
+      assert.doesNotMatch(out, /cannot join/);
+    });
+    await test('server: 10 wrong admin keys lock an address out', () => Admin.adminLockout(base, ADMIN));
     await test('server: a client that says nothing is cut off', async () => {
       const r = await raw(base, '', 4000);
       assert.ok(r.closedAfter !== null && r.closedAfter < 3000, `closed after ${r.closedAfter} ms`);
@@ -361,7 +391,12 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crew-')), 'crews.json');
   ({ proc, base } = await startServer(['--file', file]));
   const team = Array.from({ length: 17 }, () => C.newIdentity());
+  let logIds = null;
   try {
+    await test('server: logs are kept in the file', async () => {
+      logIds = await Admin.logsReachOnlyTheAdmin(base, ADMIN, 'LOGS-0002');
+      await new Promise((r) => setTimeout(r, 5500));                 // saved every 5 s
+    });
     await test('server: a crew holds 16 members', async () => {
       for (let i = 0; i < 16; i++) {
         const r = await put(`${base}/crews/7K2Q-M9XD/members/${team[i].id}.json`,
@@ -378,8 +413,8 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
         codes.push((await put(`${base}/crews/NEW${i}-AAAA/members/${ALEX.id}.json`.replace(/NEW(\d+)/, (_, n) =>
           `N${String(n).padStart(3, '0')}`), JSON.stringify(C.emptyMember('A', Date.now())))).status);
       }
-      // the crew of the test above was this address's first: 9 more, then no
-      assert.deepStrictEqual(codes, [...Array(9).fill(200), 429, 429]);
+      // the crews of the tests above (LOGS-0002, 7K2Q-M9XD) were this address's first two: 8 more, then no
+      assert.deepStrictEqual(codes, [...Array(8).fill(200), 429, 429, 429]);
     });
     await test('server: too many requests from one address get 429', async () => {
       const codes = await Promise.all(Array.from({ length: 60 }, () => fetch(`${base}/`).then((r) => r.status)));
@@ -399,6 +434,7 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.strictEqual(r.status, 403);
       assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
       assert.ok(!fs.readFileSync(file, 'utf8').includes(team[0].secret), 'the file keeps hashes, not secrets');
+      await Admin.logsKept(base, ADMIN, 'LOGS-0002', logIds);
     });
   } finally {
     await stop(proc);

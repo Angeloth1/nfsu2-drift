@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const C = require('../crew.js');
+const Admin = require('./admin_checks.js');
 
 const DIR = path.join(__dirname, '..', 'server', 'cloudflare');
 const ADMIN = 'test-admin-key-0123456789abcdef0123456789';
@@ -20,7 +21,7 @@ async function test(name, fn) {
 
 function start(persist) {
   const args = ['wrangler', 'dev', '--local', '--ip', '127.0.0.1', '--port', String(PORT), '--persist-to', persist,
-    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--var', `ADMIN_KEY:${ADMIN}`, '--show-interactive-dev-session=false'];
+    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--var', `ADMIN_KEY:${ADMIN}`, '--var', 'LOG_SAVE_MS:1000', '--show-interactive-dev-session=false'];
   const proc = spawn('npx', args, { cwd: DIR, detached: true,
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' } });
   let out = '';
@@ -50,6 +51,7 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
   const code = '7K2Q-M9XD';
   const url = (who, c = code) => `${base}/crews/${c}/members/${who.id}.json`;
   let proc = await start(persist);
+  let logIds = null;
   try {
     await test('worker: two members push, both read the same crew, other crews stay apart', async () => {
       const T0 = Date.now();
@@ -150,6 +152,10 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
       await C.push(fetch, base, c3, DIMI, member('nikolas'));
       assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, c3)), [DIMI.id]);
     });
+    await test('worker: Live logs go with the updates and only the admin reads them', async () => {
+      logIds = await Admin.logsReachOnlyTheAdmin(base, ADMIN, 'LOGS-0001');
+      await new Promise((r) => setTimeout(r, 2500));     // the alarm saves the lines of the one who could not join
+    });
     await test('worker: a crew holds 16 members; one address adds at most 30 members an hour', async () => {
       const team = Array.from({ length: 17 }, () => C.newIdentity());
       const codes = [];
@@ -177,6 +183,9 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
       const r = await put(`${base}/crews/${code}/members/${ALEX.id}.json`, JSON.stringify(member('Thief')), EVE.secret);
       assert.strictEqual(r.status, 403);
     });
+    await test('worker: after a restart the logs and the list of crews are still there', () =>
+      Admin.logsKept(base, ADMIN, 'LOGS-0001', logIds));
+    await test('worker: 10 wrong admin keys lock an address out', () => Admin.adminLockout(base, ADMIN));
     await test('worker: one address makes at most 10 crews an hour', async () => {
       const codes = [];
       for (let i = 0; i < 12; i++) {
