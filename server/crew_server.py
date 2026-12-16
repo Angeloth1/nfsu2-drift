@@ -66,6 +66,10 @@ WRONG_ADMIN_PER_HOUR = 10    # per address
 ADMIN_HASH = re.compile(r'[0-9a-f]{64}')    # the SHA-256 of the admin key, as CREW_ADMIN_HASH holds it
 NAME_HOLD_DAYS = 7           # a name stays its first holder's until they leave or go this long without playing
 FLUSH_S = 5
+# How often the extensions ask (crew.js, Crew.due), in ms: race and roam while the crew is racing or roaming, rest
+# otherwise (the heartbeat), online: how long a member counts as online. CREW_PACE, JSON such as
+# {"race": 15000, "rest": 60000, "online": 90000}, slows everyone down without a new extension.
+PACE = {'race': 12000, 'roam': 20000, 'rest': 35000, 'online': 45000}
 RATE = 5                     # requests per second per address, with bursts up to BURST
 BURST = 30
 MAX_CONNECTIONS = 64
@@ -381,6 +385,19 @@ class Limiter:
 
 # ---- HTTP ----
 
+def pace():
+    """PACE, with what CREW_PACE changes (numbers only; the extension keeps each within its own bounds)."""
+    try:
+        given = json.loads(os.environ.get('CREW_PACE') or '{}')
+    except ValueError:
+        given = {}
+    out = dict(PACE)
+    if isinstance(given, dict):
+        out.update({k: int(v) for k, v in given.items()
+                    if k in PACE and isinstance(v, (int, float)) and not isinstance(v, bool)})
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     store = None
     limiter = None
@@ -505,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
             if refused[0] == 403:
                 self.limiter.wrong(addr, (code, key))
             return self.reply(refused[0], {'error': refused[1]})
-        self.reply(200, {'ok': True, 'members': self.store.members(code, now_ms())})   # saves the client a GET
+        self.reply(200, {'ok': True, 'members': self.store.members(code, now_ms()), 'pace': pace()})   # saves a GET
 
     def do_DELETE(self):
         if self.limited():

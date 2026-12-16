@@ -201,6 +201,7 @@ Tests:
 - `node tests/run.js [export.jsonl]`: ο tracker, πάνω σε συνθετικά δεδομένα και σε δύο αληθινούς αγώνες
   (`tests/fixtures/`).
 - `node tests/crew.js`: η crew και ο Python server (ιδιοκτησία εγγραφών, ονόματα, όρια, timeouts, επανεκκίνηση).
+- `node tests/pace.js`: πόσα αιτήματα την ώρα κάνει ένας παίκτης στον crew server, σε οκτώ σενάρια παιχνιδιού.
 - `node tests/worker.js`: οι ίδιοι κανόνες στον server του Cloudflare, τοπικά με το `wrangler dev`. Θέλει πρώτα
   `npm install` στο `server/cloudflare`.
 - `node tests/e2e/run.js`: η πραγματική επέκταση και το widget σε headless Chrome, πάνω σε ψεύτικη σελίδα του

@@ -21,7 +21,8 @@ async function test(name, fn) {
 
 function start(persist) {
   const args = ['wrangler', 'dev', '--local', '--ip', '127.0.0.1', '--port', String(PORT), '--persist-to', persist,
-    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--var', `ADMIN_KEY_HASH:${Admin.keyHash(ADMIN)}`, '--var', 'LOG_SAVE_MS:1000', '--show-interactive-dev-session=false'];
+    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--var', `ADMIN_KEY_HASH:${Admin.keyHash(ADMIN)}`, '--var', 'LOG_SAVE_MS:1000',
+    '--var', `PACE:${JSON.stringify({ race: 15000, rest: 60000, online: 90000, nonsense: 'x' })}`, '--show-interactive-dev-session=false'];
   const proc = spawn('npx', args, { cwd: DIR, detached: true,
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' } });
   let out = '';
@@ -60,6 +61,9 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
         score: 657995, carName: 'Nissan Skyline' } }, T0);
       const got1 = await C.push(fetch, base, code, ALEX, a);
       assert.deepStrictEqual(Object.values(got1).map((m) => m.name), ['Alex'], 'the push answers with the crew');
+      // and with the pace, here the Worker variable PACE over the defaults (only the numbers of known keys)
+      const { pace } = await C.exchange(fetch, base, code, ALEX, a);
+      assert.deepStrictEqual(pace, { race: 15000, roam: 20000, rest: 60000, online: 90000 });
       await C.push(fetch, base + '/', code, DIMI, C.emptyMember('Dimitris', T0));
       await C.push(fetch, base, 'ZZZZ-ZZZZ', EVE, C.emptyMember('Other', T0));
       const got = await C.pull(fetch, base, code);

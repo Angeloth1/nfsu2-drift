@@ -68,7 +68,7 @@ jobs:
           PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
         run: python3 tools/safety.py --release
       - name: Tests
-        run: node tests/run.js && node tests/crew.js && node tests/worker.js
+        run: node tests/run.js && node tests/crew.js && node tests/pace.js && node tests/worker.js
       - name: Deploy to the real server
         working-directory: server/cloudflare
         env:

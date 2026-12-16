@@ -46,6 +46,18 @@ const LOG_SAVE_MS = 60 * 1000;   // new log lines are saved within a minute
 const WRONG_ADMIN_PER_HOUR = 10; // per address
 const NAME_HOLD_DAYS = 7;        // a name stays its first holder's until they leave or go this long without playing
 const SAVE_MS = 10 * 60 * 1000;  // live state (what a member is doing now) is saved at least this often
+// How often the extensions ask (crew.js, Crew.due), in ms: race and roam while the crew is racing or roaming, rest
+// otherwise (the heartbeat), online: how long a member counts as online. The Worker variable PACE, JSON such as
+// {"race":15000,"rest":60000,"online":90000} (Cloudflare dashboard → the Worker → Settings → Variables), slows
+// everyone down without a new extension.
+const PACE = { race: 12000, roam: 20000, rest: 35000, online: 45000 };
+function pace(env) {
+  let given = {};
+  try { given = JSON.parse((env && env.PACE) || '{}'); } catch (_) { /* a broken PACE: the defaults */ }
+  const out = { ...PACE };
+  if (obj(given)) for (const k of Object.keys(PACE)) if (typeof given[k] === 'number' && Number.isFinite(given[k])) out[k] = Math.round(given[k]);
+  return out;
+}
 const RATE = 5;                  // requests per second per address (per Worker instance), with bursts up to BURST
 const BURST = 30;
 const DAY_MS = 86400 * 1000;
@@ -321,7 +333,7 @@ export class CrewRoom extends DurableObject {
       await this.directory().add(code);
     }
     await this.save(lasting, at);
-    return [200, { ok: true, members: this.listing(at) }];
+    return [200, { ok: true, members: this.listing(at), pace: pace(this.env) }];
   }
 
   async adminRemove(id) {

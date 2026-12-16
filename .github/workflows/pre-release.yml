@@ -41,6 +41,8 @@ jobs:
         run: node tests/run.js
       - name: Crew and the Python server
         run: node tests/crew.js
+      - name: Requests per hour (the Cloudflare Free plan)
+        run: node tests/pace.js
       - name: Cloudflare Worker (wrangler dev)
         run: node tests/worker.js
       - name: End to end in Chrome

@@ -241,6 +241,34 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     assert.strictEqual(C.forWidget(null, false, true).board, null);
   });
 
+  await test('between two requests the board keeps who was online when the crew was fetched', async () => {
+    const members = { me: { name: 'Me', day: '2026-12-15', updated: T0, best: {}, roam: 0 },
+                      d: { name: 'Dimitris', day: '2026-12-15', updated: T0 - 40000, now: race({}), best: {}, roam: 0 } };
+    const later = T0 + 30000;          // drawn again 30 s after the answer, with no new request
+    assert.deepStrictEqual(C.buildBoard(members, 'me', { mode: 'idle' }, later, { seenAt: T0 }).playing.map((p) => p.name),
+      ['Dimitris', 'Me']);
+    assert.deepStrictEqual(C.buildBoard(members, 'me', { mode: 'idle' }, later).playing.map((p) => p.name), ['Me']);
+    // The server's online: 90 s keeps a member seen 60 s before the answer.
+    const old = { ...members, d: { ...members.d, updated: T0 - 60000 } };
+    assert.strictEqual(C.buildBoard(old, 'me', { mode: 'idle' }, T0, { seenAt: T0, onlineMs: 90000 }).online, 2);
+  });
+
+  await test('the next request: soon for the crew, rarely when nobody else is there, later after errors', async () => {
+    const alone = { playing: [{ name: 'Me', me: true, mode: 'race' }] };
+    const crewRacing = { playing: [...alone.playing, { name: 'D', me: false, mode: 'race' }] };
+    const due = (s, since) => C.due({ now: { mode: 'race' }, ...s, last: T0 }, C.PACE, T0 + since);
+    assert.ok(C.due({ last: 0, board: null, now: { mode: 'idle' } }, C.PACE, T0), 'the first request at once');
+    assert.ok(!due({ board: alone }, 30000) && due({ board: alone }, 35000), 'alone: the heartbeat');
+    assert.ok(!due({ board: alone, event: true }, 10000), 'alone: a new lap waits for the heartbeat');
+    assert.ok(due({ board: alone, lasting: true }, 2000), 'a new best goes at once, even alone');
+    assert.ok(!due({ board: crewRacing }, 10000) && due({ board: crewRacing }, 12000), 'the crew races: every 12 s');
+    assert.ok(due({ board: crewRacing, event: true }, 2000), 'the crew sees a new lap soon');
+    assert.ok(!due({ board: crewRacing, errors: 1 }, 25000) && due({ board: crewRacing, errors: 1 }, 30000), '30 s after an error');
+    assert.ok(!due({ board: crewRacing, errors: 9 }, 100000) && due({ board: crewRacing, errors: 9 }, 120000), 'then 2 minutes');
+    assert.notStrictEqual(C.eventKey(race({ lap: 1 })), C.eventKey(race({ lap: 2 })));
+    assert.strictEqual(C.eventKey(race({ score: 1 })), C.eventKey(race({ score: 99999 })), 'the score is no event');
+  });
+
   // ---- The server ----
   const SERVER = path.join(__dirname, '..', 'server', 'crew_server.py');
   function startServer(args) {
@@ -288,6 +316,18 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.deepStrictEqual(b.tonight[0].rows.map((r) => r.v), [657995, 640100]);
       assert.deepStrictEqual(await C.pull(fetch, base, 'AAAA-AAAA'), {});
       assert.deepStrictEqual(await (await fetch(base + '/')).json(), { ok: true });
+    });
+    await test('server: its answer to a PUT carries the crew and the pace the extension uses', async () => {
+      const got = await C.exchange(fetch, base, code, ALEX, C.emptyMember('Alex', T0));
+      assert.deepStrictEqual(Object.values(got.members).map((m) => m.name).sort(), ['Alex', 'Dimitris']);
+      assert.deepStrictEqual(got.pace, C.PACE, 'the server and the extension start from the same pace');
+      process.env.CREW_PACE = JSON.stringify({ race: 15000, rest: 60000, online: 90000, nonsense: 'x' });
+      const slow = await startServer(['--file', '']);
+      delete process.env.CREW_PACE;
+      try {
+        const p = (await C.exchange(fetch, slow.base, code, ALEX, C.emptyMember('Alex', T0))).pace;
+        assert.deepStrictEqual(p, { race: 15000, roam: 20000, rest: 60000, online: 90000 });
+      } finally { await stop(slow.proc); }
     });
     await test('server: only the owner of an entry can change or delete it', async () => {
       const fake = JSON.stringify({ ...C.emptyMember('Alex', T0), roam: 99999999 });
