@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- An original night street for the tutorial: sky, skyline, a wet road in perspective, street lights, light trails.
+     Drawn with a seeded random, so it comes out the same every time. capture.js renders it to bg.png. -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#05060a}canvas{display:block}</style></head>
+<body><canvas id="c" width="1920" height="1080"></canvas>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d'), W = 1920, H = 1080, HZ = 520;   // horizon
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+
+// Sky: deep blue into a warm city haze at the horizon.
+let s = g.createLinearGradient(0, 0, 0, HZ);
+s.addColorStop(0, '#04050c'); s.addColorStop(0.55, '#0b0f24'); s.addColorStop(0.85, '#1c1830'); s.addColorStop(1, '#3a2a3a');
+g.fillStyle = s; g.fillRect(0, 0, W, HZ);
+for (let i = 0; i < 140; i++) { g.fillStyle = `rgba(255,255,255,${0.15 + rnd() * 0.5})`; g.fillRect(rnd() * W, rnd() * HZ * 0.6, 1.4, 1.4); }
+
+// Skyline: three layers, far and hazy to near and dark, with lit windows.
+function skyline(base, minH, maxH, color, windows, fade) {
+  let x = -20;
+  while (x < W) {
+    const w = 40 + rnd() * 110, h = minH + rnd() * (maxH - minH);
+    g.fillStyle = color; g.fillRect(x, base - h, w, h);
+    if (rnd() < 0.25) { g.fillRect(x + w * 0.4, base - h - 30, 4, 30); }        // antenna
+    for (let wy = base - h + 10; wy < base - 8; wy += 14) {
+      for (let wx = x + 6; wx < x + w - 8; wx += 11) {
+        if (rnd() < windows) {
+          const warm = rnd() < 0.7;
+          g.fillStyle = warm ? `rgba(255,196,110,${fade * (0.35 + rnd() * 0.6)})` : `rgba(140,220,255,${fade * (0.3 + rnd() * 0.5)})`;
+          g.fillRect(wx, wy, 5, 7);
+        }
+      }
+    }
+    x += w + rnd() * 6;
+  }
+}
+skyline(HZ, 120, 330, '#151527', 0.18, 0.45);
+skyline(HZ + 4, 80, 250, '#0e0e1c', 0.22, 0.75);
+skyline(HZ + 8, 40, 170, '#08080f', 0.16, 1);
+// Haze over the city.
+s = g.createLinearGradient(0, HZ - 160, 0, HZ + 20);
+s.addColorStop(0, 'rgba(120,70,110,0)'); s.addColorStop(1, 'rgba(160,90,120,0.35)');
+g.fillStyle = s; g.fillRect(0, HZ - 160, W, 180);
+
+// Ground and the wet road, in perspective to a point in the middle of the horizon.
+const VX = W / 2;
+g.fillStyle = '#07080c'; g.fillRect(0, HZ, W, H - HZ);
+g.beginPath(); g.moveTo(VX - 60, HZ); g.lineTo(VX + 60, HZ); g.lineTo(W + 700, H); g.lineTo(-700, H); g.closePath();
+s = g.createLinearGradient(0, HZ, 0, H); s.addColorStop(0, '#1a1a22'); s.addColorStop(1, '#0c0d12');
+g.fillStyle = s; g.fill();
+// Lane lines.
+const at = (t) => HZ + (H - HZ) * t;                    // t: 0 at the horizon, 1 at the bottom
+for (const lane of [-1, 1]) {
+  for (let t = 0.02; t < 1; t += 0.09) {
+    const t2 = Math.min(1, t + 0.045);
+    const x1 = VX + lane * (60 + 660 * t) * 0.35, x2 = VX + lane * (60 + 660 * t2) * 0.35;
+    g.strokeStyle = 'rgba(230,230,210,0.55)'; g.lineWidth = 1 + 9 * t;
+    g.beginPath(); g.moveTo(x1, at(t * t)); g.lineTo(x2, at(t2 * t2)); g.stroke();
+  }
+}
+// Street lights on both sides, with their glow on the road.
+for (let i = 0; i < 9; i++) {
+  const t = Math.pow((i + 1) / 10, 1.6), y = at(t), side = i % 2 ? 1 : -1;
+  const x = VX + side * (90 + 1250 * t), r = 8 + 70 * t;
+  let gl = g.createRadialGradient(x, y - 260 * t - 20, 0, x, y - 260 * t - 20, r * 3);
+  gl.addColorStop(0, 'rgba(255,214,150,0.9)'); gl.addColorStop(0.2, 'rgba(255,170,90,0.35)'); gl.addColorStop(1, 'rgba(255,150,80,0)');
+  g.fillStyle = gl; g.fillRect(x - r * 3, y - 260 * t - 20 - r * 3, r * 6, r * 6);
+  g.fillStyle = '#0a0a10'; g.fillRect(x - 1 - 2 * t, y - 260 * t - 20, 2 + 4 * t, 260 * t + 20);
+  gl = g.createRadialGradient(x - side * 120 * t, y + 30 * t, 0, x - side * 120 * t, y + 30 * t, 300 * t + 20);
+  gl.addColorStop(0, 'rgba(255,170,90,0.22)'); gl.addColorStop(1, 'rgba(255,170,90,0)');
+  g.fillStyle = gl; g.fillRect(x - 600, y - 300, 1200, 700);
+}
+// Neon signs on the near buildings, and their smeared reflections on the wet road.
+for (const [x, y, w, col] of [[230, 300, 220, '#c8f088'], [1520, 250, 260, '#ff4fd8'], [1700, 400, 120, '#58e1ff'], [80, 430, 120, '#ff9b3d']]) {
+  g.save(); g.shadowColor = col; g.shadowBlur = 40; g.fillStyle = col; g.fillRect(x, y, w, 10); g.fillRect(x, y + 22, w * 0.6, 6); g.restore();
+  const r = g.createLinearGradient(0, HZ, 0, H);
+  r.addColorStop(0, col + '00'); r.addColorStop(0.4, col + '22'); r.addColorStop(1, col + '00');
+  g.fillStyle = r; g.fillRect(x + w * 0.2 + (x < VX ? 140 : -140), HZ + 20, w * 0.5, H - HZ);
+}
+// Light trails of cars, out of the horizon and past the camera.
+function trail(lane, color, width, alpha) {
+  g.save(); g.globalCompositeOperation = 'lighter'; g.shadowColor = color; g.shadowBlur = 25;
+  g.strokeStyle = color; g.globalAlpha = alpha; g.lineCap = 'round';
+  for (let k = 0; k < 2; k++) {
+    g.lineWidth = width * (k ? 0.35 : 1);
+    g.beginPath(); g.moveTo(VX + lane * 30, HZ + 4);
+    g.bezierCurveTo(VX + lane * 160, HZ + 120, VX + lane * 520, H - 260, VX + lane * 1100 + lane * k * 8, H + 40);
+    g.stroke();
+  }
+  g.restore();
+}
+trail(-1, '#ff3b3b', 7, 0.8); trail(-0.8, '#ff6a3b', 4, 0.6);
+trail(1, '#fff2c8', 8, 0.75); trail(0.85, '#c8f088', 4, 0.7);
+// Vignette.
+s = g.createRadialGradient(VX, H * 0.55, H * 0.3, VX, H * 0.55, H * 1.05);
+s.addColorStop(0, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,0.75)');
+g.fillStyle = s; g.fillRect(0, 0, W, H);
+document.title = 'drawn';
+</script></body></html>
