@@ -96,4 +96,7 @@ jobs:
         run: |
           gh release create "v$VER" --target "$GITHUB_SHA" --title "$VER" --notes-file "release-notes/$VER.md" \
             "dist/nfsu2-drift-reporter-$VER.zip" "dist/nfsu2-drift-reporter-$VER-firefox.zip" "dist/nfsu2-scoreboard.zip"
-          gh release delete "v$VER-test" --yes --cleanup-tag 2>/dev/null || true
+          # The test builds are done with: this version's, and any older one left behind.
+          for old in $(gh release list --limit 100 --json tagName --jq '.[].tagName | select(endswith("-test"))'); do
+            gh release delete "$old" --yes --cleanup-tag 2>/dev/null || true
+          done
