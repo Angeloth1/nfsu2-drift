@@ -1,0 +1,672 @@
+<!doctype html>
+<!-- The install tutorial, as a page that draws any moment of the video: render(t). tools/tutorial/render.js takes
+     a picture of every frame. The pictures it shows are taken by capture.js and game_scene.py (dist/tutorial/); the
+     times come from timeline.js, shared with the music. -->
+<html lang="el"><head><meta charset="utf-8">
+<style>
+@font-face { font-family: 'Race'; src: url('fonts/FiraSansExtraCondensed-BlackItalic.ttf'); font-weight: 900; font-style: italic; }
+@font-face { font-family: 'Race'; src: url('fonts/FiraSansExtraCondensed-SemiBold.ttf'); font-weight: 600; font-style: normal; }
+:root { --g: #c8f088; --m: #ff3da6; --c: #58e1ff; --a: #ffb547; }
+html, body { margin: 0; background: #000; overflow: hidden; }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #05060a;
+  font: 600 36px 'Race', sans-serif; color: #fff; }
+#shake { position: absolute; inset: 0; }
+.abs { position: absolute; }
+.hide { display: none !important; }
+.title { font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 1px; }
+.glow { text-shadow: 3px 0 0 rgba(255, 61, 166, .55), -3px 0 0 rgba(88, 225, 255, .55), 0 0 28px rgba(200, 240, 136, .35); }
+
+#bg { left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 50% 48%; }
+#dim { inset: 0; background: #000; }
+#speed { left: 0; top: 0; }
+
+/* Intro and outro */
+#intro, #outro { inset: 0; text-align: center; }
+.big { position: absolute; left: 0; right: 0; top: 330px; font-size: 210px; line-height: 1; }
+.big .d { color: var(--g); }
+.under { position: absolute; left: 0; right: 0; top: 575px; font-size: 54px; color: #eee; }
+.tag { position: absolute; left: 50%; top: 668px; transform: translateX(-50%) skewX(-12deg); padding: 10px 34px;
+  background: var(--g); color: #0b0d07; font-size: 40px; white-space: nowrap; }
+.tag span { display: inline-block; transform: skewX(12deg); }
+.small { position: absolute; left: 0; right: 0; top: 770px; font-size: 32px; color: #aab; letter-spacing: 6px; }
+
+/* The step on the top left, and the progress on the top right */
+#top { left: 0; top: 0; width: 1920px; height: 190px; background: linear-gradient(#030407, rgba(3, 4, 7, .96) 55%, transparent); }
+#hud { left: 56px; top: 40px; display: flex; align-items: center; gap: 22px; }
+#hud .n { position: relative; width: 150px; height: 112px; transform: skewX(-12deg); background: rgba(8, 9, 14, .86);
+  border-left: 6px solid var(--g); overflow: hidden; }
+#hud .n i { position: absolute; left: 0; right: 0; top: 2px; text-align: center; font-size: 96px; color: var(--g);
+  font-weight: 900; transform: skewX(12deg); line-height: 108px; }
+#hud .n i small { font-size: 40px; color: #ddd; }
+#hud .lbl { font-size: 26px; color: #aab; letter-spacing: 5px; }
+#hud .name { font-size: 70px; line-height: 1; }
+#prog { right: 56px; top: 52px; text-align: right; }
+#prog .t { font-size: 22px; letter-spacing: 6px; color: #aab; margin-bottom: 10px; }
+#prog .t b { color: var(--g); }
+#prog .segs { display: flex; gap: 8px; justify-content: flex-end; }
+#prog .seg { width: 86px; height: 14px; transform: skewX(-24deg); background: rgba(255, 255, 255, .14); position: relative; overflow: hidden; }
+#prog .seg i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--g); box-shadow: 0 0 12px var(--g); }
+
+/* The lower third */
+.cap { left: 56px; bottom: 54px; max-width: 1280px; padding: 18px 34px 20px 30px; background: rgba(6, 7, 11, .9);
+  border-left: 8px solid var(--g); transform-origin: left center; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
+.cap .m { font-size: 46px; line-height: 1.15; }
+.cap .s { font-size: 30px; color: #b9bccb; margin-top: 6px; line-height: 1.2; }
+.cap b { color: var(--g); font-weight: 600; }
+.note { right: 56px; bottom: 54px; width: 560px; padding: 16px 24px; background: rgba(6, 7, 11, .9);
+  border-left: 6px solid var(--c); font-size: 28px; line-height: 1.25; }
+.note .h { font-size: 22px; letter-spacing: 4px; color: var(--c); margin-bottom: 4px; }
+.note code, .cap code { font-family: 'DejaVu Sans Mono', monospace; font-size: .82em; color: #fff;
+  background: rgba(255, 255, 255, .1); padding: 1px 8px; border-radius: 4px; }
+
+/* Step 1: the files */
+#download { inset: 0; }
+.src { left: 160px; top: 225px; font-size: 32px; color: #cfd2e0; }
+.src b { color: var(--g); font-weight: 600; }
+.file { left: 160px; width: 900px; height: 140px; transform: skewX(-10deg); background: rgba(10, 11, 17, .92);
+  border-left: 8px solid var(--g); box-shadow: 0 12px 40px rgba(0, 0, 0, .55); }
+.file > div { position: absolute; inset: 0; transform: skewX(10deg); }
+.zip { position: absolute; left: 34px; top: 26px; width: 66px; height: 88px; border-radius: 6px;
+  background: linear-gradient(#2c3040, #1b1e29); border: 2px solid #4a5068; }
+.zip::before { content: ''; position: absolute; left: 27px; top: 0; width: 10px; height: 56px;
+  background: repeating-linear-gradient(#c8cbd8 0 6px, #2c3040 6px 12px); }
+.zip::after { content: 'ZIP'; position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: 18px; color: #c8cbd8; }
+.file .fn { position: absolute; left: 130px; top: 24px; font-family: 'DejaVu Sans Mono', monospace; font-size: 31px; color: #fff; }
+.file .fd { position: absolute; left: 130px; top: 78px; font-size: 32px; color: #b9bccb; }
+.file .fd b { color: var(--g); font-weight: 600; }
+.badge { position: absolute; right: 26px; top: 46px; padding: 6px 16px; background: var(--a); color: #1a1205;
+  font-size: 26px; transform: skewX(-10deg); }
+.folder { left: 1270px; top: 345px; width: 460px; height: 330px; }
+.folder .back { position: absolute; left: 60px; top: 30px; width: 340px; height: 230px; border-radius: 10px;
+  background: linear-gradient(#e8c25a, #b98b23); }
+.folder .back::before { content: ''; position: absolute; left: 0; top: -24px; width: 140px; height: 40px; border-radius: 10px 10px 0 0; background: #d9ae45; }
+.folder .front { position: absolute; left: 60px; top: 80px; width: 340px; height: 180px; border-radius: 10px;
+  background: linear-gradient(#ffd977, #d9a838); transform-origin: bottom; }
+.folder .p { position: absolute; left: 0; right: 0; top: 286px; text-align: center; font-family: 'DejaVu Sans Mono', monospace; font-size: 30px; }
+.arrow { left: 1080px; top: 470px; width: 170px; height: 10px; background: var(--g); box-shadow: 0 0 18px var(--g); transform-origin: left center; }
+.arrow::after { content: ''; position: absolute; right: -6px; top: -14px; border: 19px solid transparent; border-left: 28px solid var(--g); border-right: 0; }
+
+/* The browser */
+#browser { left: 260px; top: 140px; width: 1400px; height: 837px; transform-origin: 0 0; border-radius: 12px; overflow: hidden;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .7), 0 0 0 1px rgba(255, 255, 255, .12); background: #202124; }
+#browser .bar { height: 50px; display: flex; align-items: center; gap: 10px; padding: 0 16px; background: #35363a; }
+#browser .dots i { display: inline-block; width: 13px; height: 13px; border-radius: 50%; margin-right: 7px; background: #5f6368; }
+#browser .url { flex: 1; height: 32px; border-radius: 16px; background: #202124; color: #e8eaed; display: flex; align-items: center;
+  padding: 0 18px; font: 20px 'DejaVu Sans', sans-serif; }
+#browser .url .k { width: 2px; height: 22px; background: #8ab4f8; margin-left: 1px; }
+#browser .view { position: absolute; left: 0; top: 50px; width: 1400px; height: 787px; overflow: hidden; background: #fff; }
+#browser .view img { position: absolute; left: 0; top: 0; width: 1400px; }
+
+/* The folder picker */
+#picker { left: 530px; top: 250px; width: 860px; height: 540px; background: #f3f3f3; color: #1b1b1b; border-radius: 12px;
+  box-shadow: 0 40px 120px rgba(0, 0, 0, .75); font: 22px 'DejaVu Sans', sans-serif; overflow: hidden; transform-origin: 50% 50%; }
+#picker .t { height: 52px; line-height: 52px; padding: 0 22px; background: #e2e2e2; font-weight: bold; }
+#picker .side { position: absolute; left: 0; top: 52px; bottom: 84px; width: 230px; padding-top: 14px; background: #ebebeb; }
+#picker .side div { padding: 10px 22px; color: #444; }
+#picker .side .on { background: #d3e3fd; color: #0b57d0; font-weight: bold; }
+#picker .list { position: absolute; left: 230px; right: 0; top: 52px; bottom: 84px; padding: 14px 18px; }
+#picker .row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 6px; }
+#picker .row.sel { background: #d3e3fd; }
+#picker .ico { width: 34px; height: 26px; border-radius: 4px; background: linear-gradient(#ffd977, #d9a838); }
+#picker .foot { position: absolute; left: 0; right: 0; bottom: 0; height: 84px; display: flex; justify-content: flex-end;
+  align-items: center; gap: 16px; padding: 0 22px; background: #e9e9e9; }
+#picker .btn { padding: 12px 26px; border-radius: 22px; border: 1px solid #aaa; background: #fff; }
+#picker .btn.pri { background: #0b57d0; color: #fff; border-color: #0b57d0; }
+
+/* Step 5: the game's widget menu */
+#widget { inset: 0; }
+.path { left: 0; right: 0; top: 330px; display: flex; justify-content: center; align-items: center; gap: 18px; }
+.chip { padding: 18px 34px; background: rgba(10, 11, 17, .94); border: 2px solid rgba(255, 255, 255, .18);
+  transform: skewX(-10deg); font-size: 50px; white-space: nowrap; }
+.chip span { display: inline-block; transform: skewX(10deg); }
+.chip.z { border-color: var(--g); color: var(--g); font-family: 'DejaVu Sans Mono', monospace; font-size: 38px; padding: 24px 30px; }
+.sep { font-size: 54px; color: var(--g); font-weight: 900; font-style: italic; }
+.sub2 { left: 0; right: 0; top: 470px; text-align: center; font-size: 38px; color: #cfd2e0; }
+.sub2 b { color: var(--g); font-weight: 600; }
+.warn { left: 380px; top: 590px; width: 1160px; padding: 22px 34px; background: rgba(30, 20, 6, .92);
+  border-left: 8px solid var(--a); font-size: 36px; line-height: 1.3; }
+.warn .h { color: var(--a); font-size: 26px; letter-spacing: 5px; margin-bottom: 6px; }
+.warn code { font-family: 'DejaVu Sans Mono', monospace; font-size: .8em; background: rgba(255, 255, 255, .1); padding: 1px 8px; border-radius: 4px; }
+
+/* The finish */
+#game { left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 50% 48%; }
+#game img { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.go { left: 0; right: 0; top: 380px; text-align: center; font-size: 260px; line-height: 1; color: var(--g); }
+.tips { left: 56px; bottom: 36px; width: 860px; }
+.tip { padding: 20px 28px; margin-bottom: 18px; background: rgba(6, 7, 11, .92); border-left: 8px solid var(--g); font-size: 32px; line-height: 1.25; }
+.tip .h { font-size: 22px; letter-spacing: 5px; color: var(--g); margin-bottom: 6px; }
+.tip.c { border-color: var(--c); } .tip.c .h { color: var(--c); }
+
+/* Highlights, the pointer, the wipe, film grain */
+.ring { border: 4px solid var(--g); border-radius: 12px; box-shadow: 0 0 22px var(--g), inset 0 0 14px rgba(200, 240, 136, .35); }
+.call { padding: 12px 22px; background: rgba(6, 7, 11, .94); border-left: 6px solid var(--g); font-size: 34px; line-height: 1.2;
+  white-space: nowrap; box-shadow: 0 8px 30px rgba(0, 0, 0, .6); }
+.call .s { font-size: 26px; color: #b9bccb; }
+#cursor { width: 44px; height: 56px; left: 0; top: 0; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .6)); }
+#ripple { width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 5px solid var(--g); }
+#wipe { top: -200px; width: 2700px; height: 1480px; transform-origin: 0 0;
+  background: linear-gradient(90deg, var(--g) 0 14px, #06070b 14px calc(100% - 40px), var(--m) calc(100% - 40px) calc(100% - 30px), #06070b calc(100% - 30px) calc(100% - 14px), var(--g) calc(100% - 14px)); }
+#grain { inset: -100px; opacity: .07; mix-blend-mode: overlay; }
+#vig { inset: 0; background: radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(0, 0, 0, .55) 100%); }
+#scan { inset: 0; background: repeating-linear-gradient(transparent 0 3px, rgba(0, 0, 0, .12) 3px 4px); opacity: .5; }
+</style></head>
+<body>
+<div id="stage"><div id="shake">
+  <img id="bg" class="abs" src="../../dist/tutorial/bg.png">
+  <div id="game" class="abs"><img id="gRace" src="../../dist/tutorial/widget-race.png"><img id="gRoam" src="../../dist/tutorial/widget-roam.png"></div>
+  <div id="dim" class="abs"></div>
+  <canvas id="speed" class="abs" width="1920" height="1080"></canvas>
+
+  <div id="intro" class="abs">
+    <div class="big title glow" id="iTitle">NFSU2 <span class="d">DRIFT</span></div>
+    <div class="under" id="iUnder">Η crew σου, μέσα στο παιχνίδι</div>
+    <div class="tag title" id="iTag"><span>Εγκατασταση σε 5 βηματα</span></div>
+    <div class="small" id="iSmall">CHROME · EDGE · FIREFOX</div>
+  </div>
+
+  <div id="download" class="abs">
+    <div class="src abs" id="dSrc">Στο GitHub του project: <b>Releases → τελευταία έκδοση</b></div>
+    <div class="file abs" id="f1" style="top:320px"><div><i class="zip"></i><div class="fn" id="fn1"></div>
+      <div class="fd">η επέκταση για <b>Chrome</b> και <b>Edge</b></div></div></div>
+    <div class="file abs" id="f2" style="top:490px"><div><i class="zip"></i><div class="fn" id="fn2"></div>
+      <div class="fd">η επέκταση για <b>Firefox</b></div></div></div>
+    <div class="file abs" id="f3" style="top:660px"><div><i class="zip"></i><div class="fn">nfsu2-scoreboard.zip</div>
+      <div class="fd">το <b>widget</b>, για μέσα στο παιχνίδι</div><div class="badge" id="f3b">χωρίς unzip · βήμα 5</div></div></div>
+    <div class="arrow abs" id="dArrow"></div>
+    <div class="folder abs" id="dFolder"><div class="back"></div><div class="front" id="dFront"></div>
+      <div class="p">Documents/nfsu2-drift</div></div>
+  </div>
+
+  <div id="browser" class="abs">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><div class="url"><span id="url"></span><i class="k" id="urlK"></i></div></div>
+    <div class="view" id="view"></div>
+  </div>
+
+  <div id="picker" class="abs">
+    <div class="t">Επιλογή φακέλου</div>
+    <div class="side"><div>Αρχική</div><div>Επιφάνεια εργασίας</div><div class="on">Documents</div><div>Λήψεις</div></div>
+    <div class="list"><div class="row"><i class="ico"></i>Games</div><div class="row" id="pRow"><i class="ico"></i>nfsu2-drift</div>
+      <div class="row"><i class="ico"></i>Screenshots</div></div>
+    <div class="foot"><span class="btn">Άκυρο</span><span class="btn pri" id="pOk">Επιλογή φακέλου</span></div>
+  </div>
+
+  <div id="widget" class="abs">
+    <div class="path abs" id="wPath">
+      <div class="chip"><span>nfsu2.xyz</span></div><div class="sep">›</div>
+      <div class="chip"><span>Mods</span></div><div class="sep">›</div>
+      <div class="chip"><span>Widgets</span></div><div class="sep">›</div>
+      <div class="chip"><span>Add widget</span></div><div class="sep">›</div>
+      <div class="chip z"><span>nfsu2-scoreboard.zip</span></div>
+    </div>
+    <div class="sub2 abs" id="wSub">Ολόκληρο το zip, <b>χωρίς unzip</b>. Μέσα στο παιχνίδι: <b>F9 → Settings → Widgets</b></div>
+    <div class="warn abs" id="wWarn"><div class="h">ΠΡΟΣΟΧΗ</div>
+      Μόνο το <code>nfsu2-scoreboard.zip</code> μπαίνει στα Widgets. Τα αρχεία της επέκτασης
+      (<code>options.html</code>, <code>log.html</code>…) δεν είναι widgets.</div>
+  </div>
+
+  <div class="go abs title glow" id="go">ΠΑΜΕ!</div>
+  <div class="tips abs" id="tips">
+    <div class="tip" id="tip1"><div class="h">ΝΕΑ ΕΚΔΟΣΗ</div>Τα νέα αρχεία στον <b style="color:var(--g)">ίδιο φάκελο</b>, μετά ↻ στην επέκταση. Όχι Remove: σβήνει τις ρυθμίσεις.</div>
+    <div class="tip c" id="tip2"><div class="h">ΚΑΤΙ ΔΕΝ ΠΑΕΙ ΚΑΛΑ;</div>Ρυθμίσεις → <b style="color:var(--c)">Live log</b>: δείχνει τι βλέπει η επέκταση.</div>
+  </div>
+
+  <div id="outro" class="abs">
+    <div class="big title glow" id="oTitle">NFSU2 <span class="d">DRIFT</span></div>
+    <div class="under" id="oUnder">Καλή οδήγηση.</div>
+  </div>
+
+  <div class="ring abs" id="ring0"></div><div class="call abs" id="call0"></div>
+  <div class="ring abs" id="ring1"></div><div class="call abs" id="call1"></div>
+  <div id="ripple" class="abs"></div>
+  <svg id="cursor" class="abs" viewBox="0 0 22 28"><path d="M1 1 L1 22 L6.5 17 L10.5 26 L14 24.5 L10 15.8 L17.5 15.8 Z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/></svg>
+
+  <div id="top" class="abs"></div>
+  <div id="hud" class="abs"><div class="n"><i id="hudN"></i></div><div><div class="lbl">ΒΗΜΑ</div><div class="name title" id="hudName"></div></div></div>
+  <div id="prog" class="abs"><div class="t">NFSU2 <b>DRIFT</b> · ΕΓΚΑΤΑΣΤΑΣΗ</div><div class="segs" id="segs"></div></div>
+  <div class="cap abs" id="cap"><div class="m" id="capM"></div><div class="s" id="capS"></div></div>
+  <div class="note abs" id="note"><div class="h" id="noteH"></div><div id="noteB"></div></div>
+
+  <div id="wipe" class="abs"></div>
+  <div id="vig" class="abs"></div>
+  <div id="scan" class="abs"></div>
+  <div id="grain" class="abs"></div>
+</div></div>
+<script src="timeline.js"></script>
+<script>
+'use strict';
+const TL = window.TIMELINE, C = TL.CUES, $ = (id) => document.getElementById(id);
+const S = Object.fromEntries(TL.SCENES.map((s) => [s.id, s]));
+let SHOTS = null, frameNo = 0;
+
+// ---- Small helpers ----
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, x) => a + (b - a) * x;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const eOut = (x) => 1 - Math.pow(1 - x, 3);
+const eIn = (x) => x * x * x;
+const eIO = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const eBack = (x) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const show = (el, on) => el.classList.toggle('hide', !on);
+// Fade in over `fin` from a, out over `fout` before b.
+const life = (t, a, b, fin = 0.35, fout = 0.3) => (t < a || t > b ? 0 : Math.min(seg(t, a, a + fin), 1 - seg(t, b - fout, b)));
+// Keyframes [[t, {..numbers}], ...] -> the values at t, eased in and out between keys.
+function keys(t, ks) {
+  if (t <= ks[0][0]) return ks[0][1];
+  for (let i = 1; i < ks.length; i++) {
+    if (t <= ks[i][0]) {
+      const [t0, a] = ks[i - 1], [t1, b] = ks[i], x = eIO((t - t0) / (t1 - t0)), o = {};
+      for (const k of Object.keys(b)) o[k] = lerp(a[k], b[k], x);
+      return o;
+    }
+  }
+  return ks[ks.length - 1][1];
+}
+const sceneAt = (t) => TL.SCENES.find((s) => t < s.t1) || TL.SCENES[TL.SCENES.length - 1];
+
+// ---- The browser: page pictures, scrolling and the camera ----
+const BX = 260, BY = 140, BW = 1400, BAR = 50, VH = 787, K = BW / 1920, CX = 960, CY = 583.75;
+let cam = { z: 1, tx: 0, ty: 0, sy: 0 };
+function setCamera(z, fx, fy, pageH) {
+  const sy = clamp(fy - 540, 0, Math.max(0, pageH - 1080));
+  const lx = fx * K, ly = BAR + (fy - sy) * K;
+  let X = CX - z * lx, Y = CY - z * ly;                          // where the window's corner goes on the stage
+  if (z * BW >= 1920) X = clamp(X, 1920 - z * BW, 0);           // zoomed in: the window fills the picture
+  if (z * (BAR + VH) >= 930) Y = clamp(Y, 1080 - z * (BAR + VH), 150);   // below the step on the top left
+  cam = { z, tx: X - BX, ty: Y - BY, sy };
+  $('browser').style.transform = `translate(${cam.tx}px, ${cam.ty}px) scale(${z})`;
+  $('browser').querySelector('.url').style.opacity = 1 - seg(z, 1.15, 1.5);      // zoomed in, the address is not the point
+}
+// A point / box of the page in the browser -> on the stage.
+const toStage = (x, y) => [BX + cam.tx + cam.z * x * K, BY + cam.ty + cam.z * (BAR + (y - cam.sy) * K)];
+const boxStage = (b, pad = 6) => {
+  const [x, y] = toStage(b.x, b.y);
+  return { x: x - pad, y: y - pad, w: b.w * K * cam.z + 2 * pad, h: b.h * K * cam.z + 2 * pad };
+};
+let pages = {};
+function showPage(name) {
+  for (const [k, img] of Object.entries(pages)) img.style.display = k === name ? 'block' : 'none';
+  if (pages[name]) pages[name].style.transform = `translateY(${-cam.sy * K}px)`;
+}
+
+// ---- Highlights, callouts, the pointer ----
+function highlight(i, t, h) {
+  const ring = $('ring' + i), call = $('call' + i);
+  const a = h ? life(t, h.t0, h.t1, 0.3, 0.25) : 0;
+  show(ring, a > 0); show(call, a > 0 && !!h.label);
+  if (!(a > 0)) return;
+  const b = h.box, pulse = 1 + 0.03 * Math.sin((t - h.t0) * 7);
+  const grow = eBack(seg(t, h.t0, h.t0 + 0.35));
+  ring.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;opacity:${a};` +
+    `transform:scale(${(0.6 + 0.4 * grow) * pulse})`;
+  if (!h.label) return;
+  call.innerHTML = h.label + (h.sub ? `<div class="s">${h.sub}</div>` : '');
+  const r = call.getBoundingClientRect(), W = r.width, H = r.height, gap = 26;
+  let x, y;
+  if (h.side === 'left') { x = b.x - gap - W; y = b.y + b.h / 2 - H / 2; }
+  else if (h.side === 'right') { x = b.x + b.w + gap; y = b.y + b.h / 2 - H / 2; }
+  else if (h.side === 'below') { x = b.x; y = b.y + b.h + gap; }
+  else { x = b.x; y = b.y - gap - H; }
+  x = clamp(x, 30, 1890 - W); y = clamp(y, 180, 1050 - H);
+  const slide = (1 - eOut(seg(t, h.t0 + 0.1, h.t0 + 0.45))) * (h.side === 'left' ? 40 : -40);
+  call.style.left = x + slide + 'px'; call.style.top = y + 'px'; call.style.opacity = a * seg(t, h.t0 + 0.1, h.t0 + 0.4);
+}
+// Pointer keyframes: [t, x, y] on the stage; clicks: times.
+function pointer(t, ks, clicks) {
+  const cur = $('cursor'), rip = $('ripple');
+  const on = ks && t >= ks[0][0] - 0.3 && t <= ks[ks.length - 1][0] + 0.4;
+  show(cur, !!on);
+  let hit = null;
+  for (const c of clicks || []) if (t >= c && t < c + 0.45) hit = c;
+  show(rip, !!(on && hit !== null));
+  if (!on) return;
+  const p = keys(t, ks.map(([kt, x, y]) => [kt, { x, y }]));
+  const press = hit !== null ? 1 - 0.18 * Math.sin(Math.PI * seg(t, hit, hit + 0.18)) : 1;
+  cur.style.transform = `translate(${p.x - 4}px, ${p.y - 2}px) scale(${press})`;
+  cur.style.opacity = Math.min(seg(t, ks[0][0] - 0.3, ks[0][0]), 1 - seg(t, ks[ks.length - 1][0], ks[ks.length - 1][0] + 0.4));
+  if (hit !== null) {
+    const x = seg(t, hit, hit + 0.45);
+    rip.style.cssText = `left:${p.x}px;top:${p.y}px;transform:scale(${0.2 + eOut(x)});opacity:${1 - x}`;
+  }
+}
+
+// ---- The lower third and the note ----
+function caption(t, list) {
+  const c = (list || []).find(([a, b]) => t >= a && t <= b);
+  show($('cap'), !!c);
+  if (!c) return;
+  const [a, b, m, s] = c, k = life(t, a, b, 0.4, 0.3);
+  $('capM').innerHTML = m; $('capS').innerHTML = s || ''; show($('capS'), !!s);
+  $('cap').style.opacity = k;
+  $('cap').style.transform = `translateX(${(1 - eOut(seg(t, a, a + 0.45))) * -80}px) skewX(-6deg)`;
+}
+function note(t, n) {
+  const k = n ? life(t, n[0], n[1], 0.4, 0.3) : 0;
+  show($('note'), k > 0);
+  if (!(k > 0)) return;
+  $('noteH').textContent = n[2]; $('noteB').innerHTML = n[3];
+  $('note').style.opacity = k;
+  $('note').style.transform = `translateX(${(1 - eOut(seg(t, n[0], n[0] + 0.45))) * 80}px) skewX(-6deg)`;
+}
+
+// ---- The motion around everything: speed lines, the wipe, shake, grain ----
+const speed = $('speed').getContext('2d');
+function speedLines(t, k) {
+  speed.clearRect(0, 0, 1920, 1080);
+  if (k <= 0.001) return;
+  const VX = 960, VY = 520, R = 1300;
+  speed.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 90; i++) {
+    const ang = hash(i) * Math.PI * 2, sp = 0.45 + hash(i + 50) * 0.9;
+    const r = ((t * sp * 900 + hash(i + 99) * R) % R);
+    const len = 30 + (r / R) * 360 * sp;
+    const x1 = VX + Math.cos(ang) * r, y1 = VY + Math.sin(ang) * r * 0.62;
+    const x2 = VX + Math.cos(ang) * (r + len), y2 = VY + Math.sin(ang) * (r + len) * 0.62;
+    const col = i % 7 === 0 ? '255,61,166' : i % 5 === 0 ? '88,225,255' : i % 3 === 0 ? '200,240,136' : '255,255,255';
+    speed.strokeStyle = `rgba(${col},${k * (0.15 + 0.55 * (r / R))})`;
+    speed.lineWidth = 1 + 2.5 * (r / R);
+    speed.beginPath(); speed.moveTo(x1, y1); speed.lineTo(x2, y2); speed.stroke();
+  }
+}
+function wipe(t) {
+  let p = null;
+  for (const s of TL.SCENES.slice(1)) { const x = (t - (s.t0 - 0.3)) / 0.6; if (x >= 0 && x <= 1) p = x; }
+  show($('wipe'), p !== null);
+  if (p === null) return;
+  const L = lerp(-3000, 2300, eIO(p));
+  $('wipe').style.transform = `translateX(${L}px) skewX(-18deg)`;
+}
+function shake(t) {
+  let a = 0;
+  for (const ti of [S.download.t0, S.finish.t0]) if (t >= ti) a = Math.max(a, 14 * Math.exp(-(t - ti) / 0.09));
+  const x = (hash(frameNo) - 0.5) * 2 * a, y = (hash(frameNo + 7) - 0.5) * 2 * a;
+  $('shake').style.transform = a > 0.3 ? `translate(${x}px, ${y}px)` : '';
+}
+const grains = [];
+function makeGrain() {
+  for (let g = 0; g < 6; g++) {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const x = c.getContext('2d'), d = x.createImageData(256, 256);
+    for (let i = 0; i < d.data.length; i += 4) { const v = hash(g * 70001 + i) * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+    x.putImageData(d, 0, 0);
+    grains.push(c.toDataURL());
+  }
+}
+
+// ---- The scenes ----
+function hud(t, sc) {
+  const on = sc.step > 0;
+  show($('hud'), on); show($('prog'), on || sc.id === 'finish');
+  const segs = $('segs').children;
+  for (let i = 0; i < 5; i++) {
+    const s = TL.SCENES.find((x) => x.step === i + 1);
+    segs[i].firstChild.style.width = `${100 * seg(t, s.t0, s.t1)}%`;
+  }
+  $('prog').style.opacity = sc.id === 'finish' ? 1 - seg(t, sc.t0, sc.t0 + 0.6) : 1;
+  if (!on) return;
+  const names = ['', 'Κατεβασε τα zip', 'Developer mode', 'Load unpacked', 'Οι ρυθμισεις', 'Το widget'];
+  const k = eOut(seg(t, sc.t0, sc.t0 + 0.4));
+  $('hudN').innerHTML = `${sc.step}<small>/5</small>`;
+  $('hudN').style.transform = `skewX(12deg) translateY(${(1 - k) * 110}px)`;
+  $('hudName').textContent = names[sc.step];
+  $('hudName').style.opacity = seg(t, sc.t0 + 0.1, sc.t0 + 0.5);
+  $('hudName').style.transform = `translateX(${(1 - eOut(seg(t, sc.t0 + 0.1, sc.t0 + 0.55))) * -50}px)`;
+}
+
+function sceneIntro(t) {
+  const s = S.intro;
+  const tk = eOut(seg(t, 1.3, 1.75));
+  $('iTitle').style.opacity = seg(t, 1.3, 1.45) * (1 - seg(t, s.t1 - 0.35, s.t1));
+  $('iTitle').style.transform = `scale(${lerp(1.9, 1, tk)}) skewX(${lerp(-30, -8, tk)}deg)`;
+  $('iTitle').style.filter = `blur(${(1 - tk) * 8}px)`;
+  $('iUnder').style.opacity = seg(t, 2.4, 2.8);
+  $('iUnder').style.transform = `translateY(${(1 - eOut(seg(t, 2.4, 2.9))) * 30}px)`;
+  $('iTag').style.opacity = seg(t, 3.4, 3.6);
+  $('iTag').style.transform = `translateX(-50%) skewX(-12deg) scaleX(${eBack(seg(t, 3.4, 3.8))})`;
+  $('iSmall').style.opacity = seg(t, 4.4, 4.9) * 0.9;
+  $('iSmall').style.letterSpacing = `${lerp(30, 6, eOut(seg(t, 4.4, 5.2)))}px`;
+}
+
+function sceneDownload(t) {
+  const s = S.download.t0;
+  $('dSrc').style.opacity = seg(t, s + 0.3, s + 0.7);
+  ['f1', 'f2', 'f3'].forEach((id, i) => {
+    const k = eOut(seg(t, s + 0.5 + i * 0.35, s + 1.05 + i * 0.35));
+    const el = $(id);
+    el.style.opacity = k;
+    el.style.transform = `translateX(${(1 - k) * 700}px) skewX(-10deg)`;
+    const focus = i === 0 ? life(t, s + 4.6, s + 11.2, 0.3, 0.3) : 0;
+    el.style.borderLeftColor = focus > 0.5 ? 'var(--g)' : i === 0 ? 'var(--g)' : '#596079';
+    el.style.boxShadow = focus > 0 ? `0 0 ${40 * focus}px rgba(200,240,136,${0.45 * focus}), 0 12px 40px rgba(0,0,0,.55)` : '';
+  });
+  $('f3b').style.opacity = seg(t, s + 8.2, s + 8.5);
+  $('f3b').style.transform = `skewX(-10deg) scale(${eBack(seg(t, s + 8.2, s + 8.55))})`;
+  const a = eOut(seg(t, s + 4.8, s + 5.4));
+  $('dArrow').style.opacity = a; $('dArrow').style.transform = `scaleX(${a})`;
+  const f = eBack(seg(t, s + 5.2, s + 5.7));
+  $('dFolder').style.opacity = seg(t, s + 5.2, s + 5.4);
+  $('dFolder').style.transform = `scale(${0.6 + 0.4 * f})`;
+  $('dFront').style.transform = `perspective(600px) rotateX(${lerp(0, 32, eOut(seg(t, s + 5.8, s + 6.3)))}deg)`;
+}
+
+function browserIn(t, sc) {
+  const first = S.devmode.t0, last = S.settings.t1;
+  const k = eOut(seg(t, first, first + 0.5));
+  $('browser').style.opacity = k * (1 - seg(t, last - 0.05, last));
+  return k;
+}
+function typedUrl(t, url, cue) {
+  const n = cue ? Math.round(clamp((t - cue[0]) / cue[1]) * url.length) : url.length;
+  $('url').textContent = url.slice(0, n);
+  $('urlK').style.opacity = cue && t < cue[0] + cue[1] + 0.6 && Math.floor(t * 2.5) % 2 === 0 ? 1 : 0;
+}
+
+function sceneDevmode(t) {
+  const s = S.devmode.t0, ext = SHOTS.ext;
+  browserIn(t);
+  typedUrl(t, 'chrome://extensions', C.urlType);
+  const loaded = t >= C.urlType[0] + C.urlType[1] + 0.15;
+  const c = keys(t, [[s, { z: 1, x: 960, y: 540 }], [s + 2.6, { z: 1, x: 960, y: 540 }],
+    [s + 3.8, { z: 2.2, x: 1700, y: 60 }], [s + 9.2, { z: 2.2, x: 1700, y: 60 }], [s + 10.6, { z: 1, x: 960, y: 540 }]]);
+  setCamera(c.z, c.x, c.y, 1080);
+  showPage(!loaded ? 'blank' : t < C.devClick ? 'ext-off' : 'ext-on');
+  const tg = ext.devMode, [px, py] = toStage(tg.x + tg.w / 2, tg.y + tg.h / 2);
+  pointer(t, [[s + 3.3, 1300, 860], [s + 4.9, px, py], [s + 6.0, px, py]], [C.devClick]);
+  highlight(0, t, { t0: C.devClick + 0.15, t1: s + 9.4, box: boxStage(tg, 10), side: 'below',
+    label: 'Λειτουργία για προγραμματιστές', sub: 'Developer mode: άναψέ το' });
+  highlight(1, t, null);
+  caption(t, [[s + 0.4, s + 4.8, 'Άνοιξε τη σελίδα <code>chrome://extensions</code>', 'Στον Edge: <code>edge://extensions</code>'],
+    [s + 5.0, S.devmode.t1 - 0.2, 'Άναψε το <b>Developer mode</b>, πάνω δεξιά']]);
+  note(t, [s + 6.2, S.devmode.t1 - 0.2, 'EDGE', 'Ο διακόπτης είναι στη στήλη αριστερά (σε στενό παράθυρο, στο μενού ☰).']);
+}
+
+function sceneUnpacked(t) {
+  const s = S.unpacked.t0, ext = SHOTS.ext;
+  browserIn(t);
+  typedUrl(t, 'chrome://extensions');
+  const done = t >= C.folderOk + 0.35;
+  const c = keys(t, [[s, { z: 1, x: 960, y: 540 }], [s + 0.2, { z: 1, x: 960, y: 540 }], [s + 1.1, { z: 2.2, x: 330, y: 160 }],
+    [C.folderOk + 0.3, { z: 2.2, x: 330, y: 160 }], [C.folderOk + 1.1, { z: 1.8, x: 700, y: 330 }],
+    [S.unpacked.t1 - 0.8, { z: 1.8, x: 700, y: 330 }], [S.unpacked.t1, { z: 1.6, x: 700, y: 330 }]]);
+  setCamera(c.z, c.x, c.y, 1080);
+  showPage(done ? 'ext-loaded' : 'ext-on');
+  // The folder picker.
+  const pk = t >= C.loadClick + 0.25 && t < C.folderOk + 0.35;
+  show($('picker'), pk);
+  if (pk) {
+    const k = eBack(seg(t, C.loadClick + 0.25, C.loadClick + 0.6)), out = seg(t, C.folderOk + 0.1, C.folderOk + 0.35);
+    $('picker').style.transform = `scale(${(0.85 + 0.15 * k) * (1 - 0.1 * out)})`;
+    $('picker').style.opacity = Math.min(seg(t, C.loadClick + 0.25, C.loadClick + 0.4), 1 - out);
+    $('pRow').classList.toggle('sel', t >= C.folderPick);
+  }
+  const lu = ext.loadUnpacked, [bx, by] = toStage(lu.x + lu.w / 2, lu.y + lu.h / 2);
+  // The picker's row and button on the stage (from its layout above).
+  const row = [530 + 230 + 18 + 120, 250 + 52 + 14 + 52 + 26], ok = [530 + 860 - 22 - 110, 250 + 540 - 42];
+  pointer(t, [[s + 0.6, 1100, 900], [s + 1.6, bx, by], [s + 2.6, bx, by], [C.folderPick - 0.1, row[0], row[1]],
+    [C.folderPick + 0.4, row[0], row[1]], [C.folderOk - 0.1, ok[0], ok[1]], [C.folderOk + 0.6, ok[0], ok[1]]],
+    [C.loadClick, C.folderPick, C.folderOk]);
+  highlight(0, t, { t0: s + 1.15, t1: C.loadClick + 0.3, box: boxStage(lu, 8), side: 'below',
+    label: 'Φόρτωση αναπτυγμένης επέκτασης', sub: 'Load unpacked' });
+  highlight(1, t, done ? { t0: C.folderOk + 1.1, t1: S.unpacked.t1 - 0.2, box: boxStage(ext.card, 8), side: 'right',
+    label: 'NFSU2 drift ✓', sub: 'Η επέκταση μπήκε' } : null);
+  caption(t, [[s + 0.3, C.loadClick + 0.4, 'Πάτα <b>Load unpacked</b>', 'Φόρτωση αναπτυγμένης επέκτασης'],
+    [C.loadClick + 0.5, C.folderOk + 0.6, 'Διάλεξε τον φάκελο που έκανες unzip', 'Τον φάκελο, όχι το zip'],
+    [C.folderOk + 0.7, S.unpacked.t1 - 0.2, 'Έτοιμο: η επέκταση είναι μέσα']]);
+  note(t, [C.folderOk + 1.4, S.unpacked.t1 - 0.2, 'FIREFOX',
+    '<code>about:debugging</code> → This Firefox → <b>Load Temporary Add-on</b> → το <code>manifest.json</code>. Φεύγει όταν κλείσει ο Firefox.']);
+}
+
+const keysTyped = ([c0, d], n, t) => { let k = 0; for (let i = 0; i < n; i++) if (t >= c0 + (d * i) / (n - 1)) k = i + 1; return k; };
+function optFrame(t) {
+  let f = 0;
+  const kn = keysTyped(C.typeName, 4, t), kp = keysTyped(C.typePass, 8, t), kc = keysTyped(C.typeCode, 9, t);
+  if (kn) f = kn;
+  if (kp) f = 4 + Math.ceil(kp / 2);
+  if (kc) f = 8 + kc;
+  if (t >= C.saveClick + 0.25) f = SHOTS.opt.length - 1;
+  return f;
+}
+function sceneSettings(t) {
+  const s = S.settings.t0, fi = optFrame(t), o = SHOTS.opt[fi], o0 = SHOTS.opt[0];
+  const last = SHOTS.opt[SHOTS.opt.length - 1], shift = last.save.y - o0.save.y;   // Save moves up when the welcome goes
+  browserIn(t);
+  typedUrl(t, 'chrome-extension://…/options.html');
+  const yName = o0.name.y + 20, yPass = o0.crewPassword.y + 60, yCode = o0.crewCode.y + 40, ySave = o0.save.y + 20;
+  const c = keys(t, [[s, { z: 1, x: 960, y: 540 }], [s + 0.9, { z: 1, x: 960, y: 540 }],
+    [s + 1.4, { z: 1.75, x: 960, y: yName }], [s + 3.7, { z: 1.75, x: 960, y: yName }],
+    [s + 4.2, { z: 1.75, x: 960, y: yPass }], [s + 6.6, { z: 1.75, x: 960, y: yPass }],
+    [s + 7.1, { z: 1.75, x: 960, y: yCode }], [s + 11.9, { z: 1.75, x: 960, y: yCode }],
+    [s + 12.9, { z: 1.55, x: 960, y: ySave }], [C.saveClick + 0.25, { z: 1.55, x: 960, y: ySave }],
+    [C.saveClick + 0.251, { z: 1.55, x: 960, y: ySave + shift }], [S.settings.t1, { z: 1.45, x: 960, y: ySave + shift }]]);
+  setCamera(c.z, c.x, c.y, o.height);
+  showPage(o.file);
+  const [sx, sy] = toStage(o.save.x + o.save.w / 2, o.save.y + o.save.h / 2);
+  const [nx, ny] = toStage(o.newCrew.x + o.newCrew.w / 2, o.newCrew.y + o.newCrew.h / 2);
+  pointer(t, [[C.newCrew - 0.9, 1500, 900], [C.newCrew, nx, ny], [C.newCrew + 0.9, nx, ny], [C.saveClick - 0.6, sx, sy],
+    [C.saveClick + 0.8, sx, sy]], [C.saveClick]);
+  const hl = [
+    { t0: s + 1.45, t1: s + 3.9, f: 'name', side: 'below', label: 'Το όνομά σου στο παιχνίδι', sub: 'ακριβώς όπως φαίνεται εκεί' },
+    { t0: s + 4.25, t1: s + 6.8, f: 'crewPassword', side: 'below', label: 'Κωδικός για το όνομά σου', sub: 'προαιρετικός: κατοχυρώνει το όνομα' },
+    { t0: s + 7.15, t1: s + 10.1, f: 'crewCode', side: 'below', label: 'Ο κωδικός της crew', sub: 'τον παίρνεις από αυτόν που την έφτιαξε' },
+    { t0: C.newCrew + 0.1, t1: s + 12.3, f: 'newCrew', side: 'below', label: 'Φτιάχνεις εσύ την crew;', sub: '«Νέα crew», και στέλνεις τον κωδικό στους φίλους σου' },
+    { t0: C.saveClick + 0.4, t1: S.settings.t1 - 0.2, f: 'msg', side: 'right', label: 'Μπήκες στην crew ✓', sub: 'ξαναφόρτωσε το παιχνίδι αν ήταν ανοιχτό' },
+  ].find((h) => t >= h.t0 && t <= h.t1);
+  highlight(0, t, hl ? { ...hl, box: boxStage(o[hl.f], 8) } : null);
+  highlight(1, t, null);
+  caption(t, [[s + 0.2, s + 1.4, 'Οι ρυθμίσεις ανοίγουν μόνες τους'],
+    [s + 12.4, C.saveClick + 0.3, 'Πάτα <b>Αποθήκευση</b>']]);
+  note(t, null);
+}
+
+function sceneWidget(t) {
+  const s = S.widget.t0, [w0, dw] = C.widgetSteps, kids = $('wPath').children;
+  for (let i = 0; i < kids.length; i++) {
+    const step = Math.floor(i / 2), a = w0 + step * dw - (i % 2 ? 0.1 : 0);
+    const k = eBack(seg(t, a, a + 0.35));
+    kids[i].style.opacity = seg(t, a, a + 0.15);
+    kids[i].style.transform = `${kids[i].classList.contains('chip') ? 'skewX(-10deg) ' : ''}translateY(${(1 - k) * 40}px)`;
+  }
+  const last = kids[kids.length - 1], glow = life(t, w0 + 4 * dw + 0.3, S.widget.t1, 0.3, 0.3);
+  last.style.boxShadow = `0 0 ${50 * glow}px rgba(200,240,136,${0.5 * glow})`;
+  $('wSub').style.opacity = seg(t, w0 + 4 * dw + 0.4, w0 + 4 * dw + 0.8);
+  $('wWarn').style.opacity = seg(t, s + 5.6, s + 6.0);
+  $('wWarn').style.transform = `translateX(${(1 - eOut(seg(t, s + 5.6, s + 6.1))) * 60}px) skewX(-6deg)`;
+  caption(t, [[s + 0.3, S.widget.t1 - 0.2, 'Στο nfsu2.xyz πρόσθεσε το widget', 'Δείχνει τον πίνακα της crew μέσα στο παιχνίδι']]);
+  note(t, null);
+}
+
+function sceneFinish(t) {
+  const s = S.finish.t0, e = S.finish.t1;
+  const gIn = seg(t, s + 1.6, s + 2.2);
+  $('gRace').style.opacity = gIn * (1 - seg(t, C.finishSwap - 0.15, C.finishSwap + 0.15));
+  $('gRoam').style.opacity = seg(t, C.finishSwap - 0.15, C.finishSwap + 0.15) * (1 - seg(t, e - 0.4, e));
+  const gk = eOut(seg(t, s, s + 0.35));
+  $('go').style.opacity = seg(t, s, s + 0.08) * (1 - seg(t, s + 1.3, s + 1.7));
+  $('go').style.transform = `scale(${lerp(2.2, 1, gk) + 0.25 * seg(t, s + 1.3, s + 1.7)}) skewX(-10deg)`;
+  // Where the widget's panels are in the two pictures (game_scene.py). The street zooms, the game's overlay does not.
+  const P = (x, y, w, h, pad = 8) => ({ x: x - pad, y: y - pad, w: w + 2 * pad, h: h + 2 * pad });
+  highlight(0, t, t < C.finishSwap - 0.2
+    ? { t0: s + 2.6, t1: C.finishSwap - 0.2, box: P(1545, 194, 327, 126), side: 'left', label: 'Η crew σου, live', sub: 'ποιος παίζει, πού, με τι σκορ' }
+    : { t0: C.finishSwap + 0.3, t1: e - 3.4, box: P(1545, 194, 327, 226), side: 'left', label: 'Απόψε', sub: 'τα καλύτερα σκορ της crew' });
+  highlight(1, t, t < C.finishSwap - 0.2
+    ? { t0: s + 3.4, t1: C.finishSwap - 0.2, box: P(1553, 432, 319, 217), side: 'left', label: 'Το δικό σου σκορ', sub: 'drift, γύρος, ρεκόρ' }
+    : null);
+  caption(t, [[s + 2.0, C.finishSwap - 0.1, 'Άνοιξε το nfsu2.xyz και οδήγα', 'Αν ήταν ήδη ανοιχτό, ξαναφόρτωσέ το'],
+    [C.finishSwap + 0.2, e - 3.5, 'Ο πίνακας μένει μαζί σου', 'σε αγώνα, στο free roam, στο μενού']]);
+  const tk = (id, a) => {
+    $(id).style.opacity = life(t, a, e - 0.2, 0.35, 0.3);
+    $(id).style.transform = `translateX(${(1 - eOut(seg(t, a, a + 0.45))) * -80}px) skewX(-6deg)`;
+  };
+  tk('tip1', e - 3.3); tk('tip2', e - 2.9);
+  note(t, null);
+}
+
+function sceneOutro(t) {
+  const s = S.outro.t0, e = S.outro.t1;
+  $('oTitle').style.opacity = seg(t, s, s + 0.4) * (1 - seg(t, e - 0.9, e - 0.2));
+  $('oTitle').style.transform = `scale(${lerp(1.15, 1, eOut(seg(t, s, s + 0.6)))}) skewX(-8deg)`;
+  $('oUnder').style.opacity = seg(t, s + 0.6, s + 1.0) * (1 - seg(t, e - 0.9, e - 0.2));
+}
+
+// ---- One frame ----
+function render(t) {
+  frameNo = Math.round(t * TL.FPS);
+  const sc = sceneAt(t);
+  for (const id of ['intro', 'download', 'browser', 'widget', 'outro', 'tips', 'go']) show($(id), false);
+  show($('picker'), false);
+  show($('game'), sc.id === 'finish');
+  // The street behind it all.
+  const drift = 1.06 + 0.03 * Math.sin(t * 0.25);
+  const introZoom = sc.id === 'intro' ? lerp(1.35, 1.08, eOut(seg(t, 0.4, 4.5))) : drift;
+  $('bg').style.transform = `scale(${sc.id === 'finish' ? lerp(1.0, 1.1, eOut(seg(t, sc.t0, sc.t1))) : introZoom})`;
+  $('bg').style.opacity = sc.id === 'intro' ? seg(t, 0.5, 1.6) : 1;
+  const dim = { intro: 0.25, download: 0.6, devmode: 0.7, unpacked: 0.7, settings: 0.75, widget: 0.55, finish: 0, outro: 0.55 }[sc.id];
+  $('dim').style.opacity = sc.id === 'outro' ? lerp(0.55, 1, seg(t, sc.t1 - 0.8, sc.t1)) : dim;
+  const sp = { intro: Math.min(seg(t, 0, 1.2), 1 - 0.6 * seg(t, 4, 6)), download: 0.25, devmode: 0.12, unpacked: 0.12,
+    settings: 0.1, widget: 0.35, finish: lerp(1, 0.45, seg(t, sc.t0, sc.t0 + 2.5)), outro: 0.3 * (1 - seg(t, sc.t0, sc.t1)) }[sc.id];
+  speedLines(t, sp);
+  hud(t, sc);
+  if (sc.id !== 'settings' && sc.id !== 'devmode' && sc.id !== 'unpacked') { pointer(t, null); }
+  if (!['devmode', 'unpacked', 'settings', 'finish'].includes(sc.id)) { highlight(0, t, null); highlight(1, t, null); }
+  if (['intro', 'outro'].includes(sc.id)) { caption(t, null); note(t, null); }
+  if (sc.id === 'download') {
+    show($('download'), true); sceneDownload(t);
+    caption(t, [[sc.t0 + 0.5, sc.t0 + 4.6, 'Κατέβασε τα zip της τελευταίας έκδοσης'],
+      [sc.t0 + 4.8, sc.t1 - 0.2, 'Κάνε unzip την επέκταση σε έναν φάκελο που θα μείνει εκεί', 'Μην τον σβήσεις ή τον μετακινήσεις: ο browser τη φορτώνει από εκεί']]);
+    note(t, null);
+  }
+  if (sc.id === 'intro') { show($('intro'), true); sceneIntro(t); }
+  if (sc.id === 'devmode') { show($('browser'), true); sceneDevmode(t); }
+  if (sc.id === 'unpacked') { show($('browser'), true); sceneUnpacked(t); }
+  if (sc.id === 'settings') { show($('browser'), true); sceneSettings(t); }
+  if (sc.id === 'widget') { show($('widget'), true); sceneWidget(t); }
+  if (sc.id === 'finish') { show($('go'), true); show($('tips'), true); sceneFinish(t); }
+  if (sc.id === 'outro') { show($('outro'), true); sceneOutro(t); }
+  wipe(t); shake(t);
+  $('grain').style.backgroundImage = `url(${grains[frameNo % grains.length]})`;
+  $('grain').style.backgroundPosition = `${Math.floor(hash(frameNo) * 256)}px ${Math.floor(hash(frameNo + 3) * 256)}px`;
+  return sc.id;
+}
+
+// ---- Setup: the page pictures, then wait for every picture and the fonts ----
+async function init(shots) {
+  SHOTS = shots;
+  $('fn1').textContent = `nfsu2-drift-reporter-${shots.version}.zip`;
+  $('fn2').textContent = `nfsu2-drift-reporter-${shots.version}-firefox.zip`;
+  const view = $('view'), add = (name, file, bgc) => {
+    const img = document.createElement('img'); img.src = '../../dist/tutorial/' + file; img.style.display = 'none';
+    view.appendChild(img); pages[name] = img; return img;
+  };
+  const blank = document.createElement('div');
+  blank.style.cssText = 'position:absolute;inset:0;background:#fff'; view.appendChild(blank);
+  pages.blank = blank;
+  for (const f of ['ext-off', 'ext-on', 'ext-loaded']) add(f, f + '.png');
+  for (const o of shots.opt) add(o.file, o.file);
+  for (let i = 0; i < 5; i++) { const d = document.createElement('div'); d.className = 'seg'; d.appendChild(document.createElement('i')); $('segs').appendChild(d); }
+  makeGrain();
+  await document.fonts.load('900 italic 40px Race'); await document.fonts.load('600 40px Race');
+  await Promise.all([...document.images].map((i) => i.decode().catch(() => { throw new Error('picture missing: ' + i.src); })));
+  return { end: TL.END, fps: TL.FPS, frames: Math.round(TL.END * TL.FPS) };
+}
+</script>
+</body></html>

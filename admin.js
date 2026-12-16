@@ -47,7 +47,7 @@ $('login').addEventListener('submit', async (e) => {
     $('login').hidden = true;
     $('main').hidden = false;
     say('');
-    timer = setInterval(() => { if ($('auto').checked && !document.hidden) refresh(); }, 15000);
+    timer = setInterval(() => { if ($('auto').checked && !document.hidden) refresh(); }, 30000);
   } catch (err) {
     key = '';
     say(err instanceof Refused ? err.message : `Δεν απαντάει ο server (${err.message}).`, true);

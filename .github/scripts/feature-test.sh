@@ -12,8 +12,11 @@ TAG="v$VER-test"
 RUN="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID"
 ZIPS=("dist/nfsu2-drift-reporter-$VER.zip" "dist/nfsu2-drift-reporter-$VER-firefox.zip" "dist/nfsu2-scoreboard.zip")
 
-# The test build, which talks to the test server only. A new push replaces it.
-gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+# The test build, which talks to the test server only. A new push replaces it, and the test builds of older
+# versions with it (a version bump on pre-release used to leave the last one behind).
+for old in $(gh release list --limit 100 --json tagName --jq '.[].tagName | select(endswith("-test"))'); do
+  gh release delete "$old" --yes --cleanup-tag >/dev/null 2>&1 || true
+done
 gh release create "$TAG" --prerelease --latest=false --target "$SHA" --title "$VER (test build)" \
   --notes "Για τους testers: μιλάει μόνο με τον test server ($TEST_SERVER), όχι με τον κανονικό. Commit $SHA." \
   "${ZIPS[@]}"

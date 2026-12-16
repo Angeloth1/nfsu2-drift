@@ -4,13 +4,14 @@
 // Storage layout (served by server/crew_server.py, which anyone can host for free):
 //   GET    {server}/crews/{code}/members.json        -> { id: Member, ... } or null
 //   PUT    {server}/crews/{code}/members/{id}.json   <- Member, with the header X-Crew-Secret
+//                                                     -> { ok, members: { id: Member, ... }, pace: Pace }
 //   DELETE {server}/crews/{code}/members/{id}.json   (leave the crew), with the header X-Crew-Secret
 // A Member holds only scores, never positions on the map (the site's rules: no radar or map of other players):
 //   { v, name, day, updated, races, roam, now: {...}, best: { trackKey: { n, l, s, c, t } } }
 (function (root) {
   'use strict';
 
-  const ONLINE_MS = 45000;          // a member not heard from for this long is offline
+  const ONLINE_MS = 45000;          // a member not heard from for this long is offline (the server's pace.online)
   const DAY_CUTOFF_H = 6;           // an evening runs until 06:00 local time
   const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';   // Crockford base32: no I, L, O, U
   const KINDS = new Set(['circuit', 'sprint', 'drag', 'drift', 'streetx', 'url']);
@@ -138,10 +139,13 @@
   }
 
   // The board to show: who is playing now, and the evening's bests per track and in free roam.
-  function buildBoard(members, meKey, myNow, ms) {
+  // opt.seenAt: when the members were fetched (default ms). Who is online is judged as of then, so that a board
+  // drawn between two requests does not drop the others one by one. opt.onlineMs: the server's pace.online.
+  function buildBoard(members, meKey, myNow, ms, opt = {}) {
     const day = sessionDay(ms);
+    const seenAt = opt.seenAt || ms, onlineMs = opt.onlineMs || ONLINE_MS;
     const list = Object.entries(cleanMembers(members)).map(([key, m]) => ({ key, ...m }));
-    const online = list.filter((m) => m.key === meKey || ms - (m.updated || 0) < ONLINE_MS);
+    const online = list.filter((m) => m.key === meKey || seenAt - (m.updated || 0) < onlineMs);
     const order = { race: 0, roam: 1, idle: 2 };
     const playing = online.map((m) => {
       const me = m.key === meKey;
@@ -282,8 +286,49 @@
     return { body: JSON.stringify(out.length ? { ...member, logs: out } : member), sent: out.length };
   }
 
+  // ---- How often to talk to the crew server ----
+  // The Free plan of Cloudflare counts requests per day, so the extension asks only as often as the board needs.
+  // Pace, in ms between requests: race and roam while someone online (this player or another) races or roams and
+  // someone else is there to see it; rest otherwise, the heartbeat that keeps this player online for the others.
+  // online: how long after their last request a member counts as online. The server sends its own pace with every
+  // answer (so it can slow everyone down without a new version); these are the defaults, and the bounds.
+  const PACE = { race: 12000, roam: 20000, rest: 35000, online: 45000 };
+  const PACE_MIN = 5000, PACE_MAX = 600000;
+  const SOON_MS = 2000;               // something the crew should see now still waits this long after the last request
+  function cleanPace(p) {
+    const out = { ...PACE };
+    if (!obj(p)) return out;
+    for (const k of Object.keys(PACE)) {
+      const v = Number(p[k]);
+      if (Number.isFinite(v)) out[k] = Math.min(PACE_MAX, Math.max(PACE_MIN, Math.round(v)));
+    }
+    out.online = Math.max(out.online, out.rest + 10000);    // never a heartbeat slower than being online lasts
+    return out;
+  }
+  // Whether a request is due now. s: { last: when the last one was sent (0: never), board: the last board, now: this
+  // player's state, event: something the others should see soon (a race started, a lap, the finish), lasting:
+  // something kept (a best, a new crew), errors: failed requests in a row }.
+  function due(s, pace, ms) {
+    const since = ms - (s.last || 0);
+    if (s.errors) return since >= Math.min(120000, 15000 * 2 ** Math.min(3, s.errors));   // 30 s, 60 s, 120 s
+    if (!s.last || s.lasting) return since >= SOON_MS;
+    const others = ((s.board && s.board.playing) || []).filter((p) => !p.me);
+    if (!others.length) return since >= pace.rest;            // nobody else online: only the heartbeat
+    if (s.event) return since >= SOON_MS;
+    const all = others.concat([s.now || { mode: 'idle' }]);
+    const every = all.some((p) => p.mode === 'race') ? pace.race : all.some((p) => p.mode === 'roam') ? pace.roam : pace.rest;
+    return since >= every;
+  }
+  // What counts as an event for due(): the race, the lap, the finish; not the score, which changes all the time.
+  const eventKey = (now) => JSON.stringify(now && now.mode === 'race'
+    ? [now.mode, now.track, now.laps, now.lap, !!now.finished, now.started || 0] : [now ? now.mode : 'idle']);
+
   // body: the member as JSON, with log lines (packBody); else the member alone.
   async function push(fetchFn, server, code, who, member, body) {
+    return (await exchange(fetchFn, server, code, who, member, body)).members;
+  }
+  // The same, with the server's pace: { members (null from a server that does not send them), pace }.
+  async function exchange(fetchFn, server, code, who, member, body) {
     const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'PUT', credentials: 'omit',
       headers: { 'Content-Type': 'application/json', 'X-Crew-Secret': who.secret }, body: body || JSON.stringify(member) }));
     if (res.status === 403) throw new Error('crew push 403: η θέση σου στην crew ανήκει σε άλλον');
@@ -297,9 +342,10 @@
       throw e;
     }
     if (!res.ok) throw new Error(`crew push ${res.status}`);
-    // The server answers with the crew as it is now, which saves a pull.
+    // The server answers with the crew as it is now, which saves a pull, and with its pace.
     const got = await res.json().catch(() => null);
-    return got && obj(got.members) ? cleanMembers(toLocalClock(got.members, Date.now())) : null;
+    return { members: got && obj(got.members) ? cleanMembers(toLocalClock(got.members, Date.now())) : null,
+             pace: cleanPace(got && got.pace) };
   }
   // Leaving a crew deletes this player's entry from it.
   async function leave(fetchFn, server, code, who) {
@@ -329,6 +375,7 @@
                 LOGIN_MIN, deriveLogin, mergeMember, packBody, scrubLog, sameServer,
                 randomToken, sessionDay,
                 nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
+                PACE, cleanPace, due, eventKey, exchange,
                 serverOk, forWidget, WIDGET_MSG };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.NFSU2Crew = api;

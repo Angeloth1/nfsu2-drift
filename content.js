@@ -172,5 +172,5 @@
     send(tracker.tick(t));
     flushRec(false).catch(() => {});
   }, 3000);
-  setInterval(crewTick, 5000);      // one request to the crew server each time: about 720 an hour
+  setInterval(crewTick, 5000);      // the board is drawn again; a request goes only when Crew.due says so
 })();

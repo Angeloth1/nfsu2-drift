@@ -7,8 +7,6 @@ const F = globalThis.NFSU2Format;
 const Crew = globalThis.NFSU2Crew;
 const { DEFAULTS, CREW_SERVER } = globalThis.NFSU2Config;
 const HISTORY_MAX = 300;
-const PUSH_MIN_MS = 2000;      // at most one crew update every 2 s
-const PUSH_MAX_MS = 15000;     // and at least one every 15 s while the game is open (the crew sees you online)
 
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.runtime.onInstalled.addListener((d) => { if (d.reason === 'install') chrome.runtime.openOptionsPage(); });
@@ -32,6 +30,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       const cfg = await settings();
       const code = Crew.normCode(cfg.crewCode);
       await leaveOldCrew(cfg.name && code && cfg.crewServer ? code : '', cfg.crewServer, await identity());
+      Object.assign(crew, { dirty: true, errors: 0 });       // new settings: try at once, whatever failed before
     })().then(() => reply(true), () => reply(false));
     return true;
   }
@@ -118,8 +117,11 @@ async function handle(ev) {
 
 // ---- Crew ----
 
-const crew = { member: null, dirty: true, lastPush: 0, lastSig: '', code: '', board: null, error: false,
-               errorText: '', online: '', connected: false, missing: '', adopted: '', logFrom: undefined };
+// The crew as this extension last heard it. lastTry: when the last request was sent; members and seenAt: the
+// crew in its answer, and when; pace: the server's (Crew.due decides from it when the next request is due).
+const crew = { member: null, dirty: true, lastPush: 0, lastTry: 0, lastEvent: '', code: '', board: null, error: false,
+               errorText: '', online: '', connected: false, missing: '', adopted: '', logFrom: undefined,
+               members: null, seenAt: 0, pace: Crew.cleanPace(null), errors: 0 };
 
 async function loadMember(name) {
   if (crew.member && crew.member.name === name) return crew.member;
@@ -199,8 +201,9 @@ async function markLogSent(lines, count) {
   await chrome.storage.local.set({ crewLogFrom: crew.logFrom });
 }
 
-// Called by the game tab every 5 s, one request each time: send this player's state when it changed (the answer
-// carries the crew), else read the crew's.
+// Called by the game tab every 5 s. A request to the crew server only when one is due (Crew.due: soon for a new
+// race, a lap or a best while others are online, every 12-20 s while the crew races or roams, else every 35 s);
+// it sends this player's state and its answer carries the crew. tests/pace.js counts the requests in an hour.
 async function crewTick(msg) {
   const cfg = await settings();
   const code = Crew.normCode(cfg.crewCode);
@@ -228,7 +231,7 @@ async function crewTick(msg) {
   }
   crew.missing = '';
   await leaveOldCrew(code, cfg.crewServer, who);
-  if (code !== crew.code) Object.assign(crew, { code, board: null, dirty: true });
+  if (code !== crew.code) Object.assign(crew, { code, board: null, members: null, dirty: true, errors: 0 });
 
   const ms = Date.now();
   const m = await loadMember(cfg.name);
@@ -236,39 +239,46 @@ async function crewTick(msg) {
   if (m.day !== day) { Object.assign(m, { day, races: 0, roam: 0, best: {} }); crew.dirty = true; }
   const now = msg.active ? msg.now : { mode: 'idle' };
   m.now = now;
-  const sig = JSON.stringify([now.mode, now.track, now.lap, now.score, now.finished]);
-  let pushed = null;
-  // The first time in this crew with this identity (a login on a new computer, say): take tonight's bests the
-  // server already has for this player before sending this computer's.
-  const adopt = `${cfg.crewServer}|${code}|${who.id}`;
-  if (crew.adopted !== adopt) {
-    try {
-      const all = await Crew.pull(fetch, cfg.crewServer, code);
-      if (Crew.mergeMember(m, all[who.id])) { crew.dirty = true; await saveMember(); }
-      crew.adopted = adopt;
-    } catch (_) { /* the server does not answer: the push below says so */ }
-  }
+  const event = Crew.eventKey(now);
   const unsent = await unsentLog(cfg).catch(() => []);
-  let packed = null;
+  const adopt = `${cfg.crewServer}|${code}|${who.id}`;
+  let packed = null, asked = false;
   try {
-    const changed = crew.dirty || sig !== crew.lastSig || unsent.length > 0;
-    if ((changed && ms - crew.lastPush >= PUSH_MIN_MS) || ms - crew.lastPush >= PUSH_MAX_MS) {
+    // A request only when Crew.due says so: a PUT, which brings the crew back too. Between requests the board is
+    // drawn again from the last answer. Live log lines go with the next request, they do not make one.
+    asked = Crew.due({ last: crew.lastTry, board: crew.board, now, event: event !== crew.lastEvent,
+                       lasting: crew.dirty || !crew.members || crew.adopted !== adopt, errors: crew.errors },
+                     crew.pace, ms);
+    if (asked) {
+      crew.lastTry = ms;
+      // The first time in this crew with this identity (a login on a new computer, say): take tonight's bests the
+      // server already has for this player before sending this computer's.
+      if (crew.adopted !== adopt) {
+        const all = await Crew.pull(fetch, cfg.crewServer, code);
+        if (Crew.mergeMember(m, all[who.id])) await saveMember();
+        crew.adopted = adopt;
+      }
       m.updated = ms;
       packed = Crew.packBody(m, unsent, ms, code);
-      pushed = await Crew.push(fetch, cfg.crewServer, code, who, m, packed.body);
+      const got = await Crew.exchange(fetch, cfg.crewServer, code, who, m, packed.body);
       await markLogSent(unsent, packed.sent);
-      Object.assign(crew, { lastPush: ms, lastSig: sig, dirty: false });
+      Object.assign(crew, { lastPush: ms, lastEvent: event, dirty: false, errors: 0, pace: got.pace,
+                            members: got.members || await Crew.pull(fetch, cfg.crewServer, code), seenAt: Date.now() });
       await chrome.storage.local.set({ crewJoined: { code, server: cfg.crewServer, who } });
       await saveMember();
+      if (!crew.connected || crew.error) {
+        log(`Crew ${code}: συνδέθηκε στο ${cfg.crewServer}, ${Object.keys(crew.members).length} μέλη`);
+      }
+      crew.error = false; crew.connected = true;
     }
-    const members = pushed || await Crew.pull(fetch, cfg.crewServer, code);
-    crew.board = Crew.buildBoard(members, who.id, now, ms);
-    if (!crew.connected || crew.error) log(`Crew ${code}: συνδέθηκε στο ${cfg.crewServer}, ${Object.keys(members || {}).length} μέλη`);
-    crew.error = false; crew.connected = true;
-    const online = crew.board.playing.map((p) => p.name).sort().join(', ');
-    if (online !== crew.online) { log(`Crew online: ${online || 'κανείς'}`); crew.online = online; }
+    if (crew.members) {
+      crew.board = Crew.buildBoard(crew.members, who.id, now, ms, { seenAt: crew.seenAt, onlineMs: crew.pace.online });
+      const online = crew.board.playing.map((p) => p.name).sort().join(', ');
+      if (online !== crew.online) { log(`Crew online: ${online || 'κανείς'}`); crew.online = online; }
+    }
   } catch (e) {
     if (e && e.status === 409 && packed) await markLogSent(unsent, packed.sent).catch(() => {});   // kept all the same
+    if (asked) crew.errors++;             // the next request waits longer: 30 s, 60 s, then every 2 minutes
     const text = String(e && e.message || e);
     if (!crew.error || text !== crew.errorText) log(`Crew: ΣΦΑΛΜΑ με τον server (${text})`);
     crew.error = true; crew.errorText = text;
