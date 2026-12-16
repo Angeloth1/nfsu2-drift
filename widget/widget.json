@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "drift.scoreboard",
   "name": "Drift Scoreboard",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "author": "",
   "description": "Live drift scoreboard: score, drift, multiplier, pace against your best, final card. With the NFSU2 drift extension, your crew's board too.",
   "games": [
@@ -178,6 +178,16 @@
           "label": "Bottom right"
         }
       ]
+    },
+    {
+      "key": "crewScale",
+      "label": "Crew board size",
+      "type": "number",
+      "min": 50,
+      "max": 200,
+      "step": 5,
+      "default": 100,
+      "unit": "%"
     }
   ],
   "hotkeys": [

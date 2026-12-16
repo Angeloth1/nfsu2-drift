@@ -71,7 +71,16 @@
   function mountOverlay() {
     if (overlay || !ready || !ready.overlay) return;
     const host = document.getElementById(ready.overlay);
-    if (host) { overlay = globalThis.NFSU2Overlay.create(host); log('Ο πίνακας της crew μπήκε στο #' + ready.overlay); }
+    if (!host) return;
+    overlay = globalThis.NFSU2Overlay.create(host, savePlace);
+    log('Ο πίνακας της crew μπήκε στο #' + ready.overlay);
+  }
+  // The player moved or resized the board: kept in the settings (Θέση: «εκεί που τον άφησες»).
+  function savePlace({ pos, scale }) {
+    try {
+      chrome.storage.sync.set({ crewCorner: 'custom', crewPos: pos, crewScale: Math.round(scale * 100) })
+        .then(() => log(`Ο πίνακας της crew μετακινήθηκε (μέγεθος ${Math.round(scale * 100)}%)`), () => {});
+    } catch (_) { /* the extension was reloaded: this page needs a reload too */ }
   }
 
   // Shown with the game's world, hidden with the HUD (F10), Photo Mode, the drone and the skateboard.

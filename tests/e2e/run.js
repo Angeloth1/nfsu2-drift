@@ -190,6 +190,56 @@ function chrome() {
     assert.ok(!after[before], 'the random entry left the crew');
     assert.strictEqual(after[login.id].now.score, 215778);
     console.log('ok   a password for the name moves the entry to the login, and the old entry leaves');
+
+    // Without the widget, the extension's own board shows; it is a window: dragged with the mouse, resized from
+    // its corner, kept where it was left, and its clicks do not reach the game.
+    await cdp('Runtime.evaluate', { expression: "document.querySelector('#widget-layer iframe').remove();"
+      + " window.e2eClicks = 0; window.addEventListener('mousedown', () => window.e2eClicks++);" }, sessionId);
+    await sleep(16000);                     // the widget's last ack runs out, and a crew tick draws the board
+    const findBox = async (cls) => {
+      const { root } = await cdp('DOM.getDocument', { depth: -1, pierce: true }, sessionId);
+      const walk = (n) => {
+        const a = n.attributes || [];
+        const i = a.indexOf('class');
+        if (i >= 0 && a[i + 1].split(' ')[0] === cls) return n;
+        for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) { const f = walk(c); if (f) return f; }
+        return null;
+      };
+      const node = walk(root);
+      if (!node) return null;
+      const q = (await cdp('DOM.getBoxModel', { backendNodeId: node.backendNodeId }, sessionId)).model.border;
+      return { x: q[0], y: q[1], w: q[2] - q[0], h: q[5] - q[1] };
+    };
+    const mouse = async (from, to) => {
+      const ev = (type, x, y) => cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1,
+        clickCount: 1 }, sessionId);
+      await ev('mousePressed', from.x, from.y);
+      for (let k = 1; k <= 10; k++) await ev('mouseMoved', from.x + (to.x - from.x) * k / 10, from.y + (to.y - from.y) * k / 10);
+      await ev('mouseReleased', to.x, to.y);
+      await sleep(500);
+    };
+    const b0 = await findBox('board');
+    assert.ok(b0 && b0.w > 300 && b0.x > 1500, 'the board is at the top right: ' + JSON.stringify(b0));
+    await mouse({ x: b0.x + 40, y: b0.y + 20 }, { x: b0.x + 40 - 900, y: b0.y + 20 + 250 });
+    const b1 = await findBox('board');
+    assert.ok(Math.abs(b1.x - (b0.x - 900)) < 2 && Math.abs(b1.y - (b0.y + 250)) < 2, 'dragged: ' + JSON.stringify([b0, b1]));
+    const sz = await findBox('sizer');
+    await mouse({ x: sz.x + 8, y: sz.y + 8 }, { x: sz.x + 8 + b1.w / 2, y: sz.y + 8 });
+    const b2 = await findBox('board');
+    assert.ok(Math.abs(b2.w - b1.w * 1.5) < 4 && Math.abs(b2.x - b1.x) < 2, 'resized to 150 %: ' + JSON.stringify([b1, b2]));
+    const kept = await inOptions("chrome.storage.sync.get(['crewCorner', 'crewPos', 'crewScale'])");
+    assert.strictEqual(kept.crewCorner, 'custom');
+    assert.strictEqual(kept.crewScale, 150);
+    const [vw, vh] = (await cdp('Runtime.evaluate', { expression: '[innerWidth, innerHeight]', returnByValue: true }, sessionId)).result.value;
+    assert.ok(Math.abs(kept.crewPos.x * vw - b1.x) < 3 && Math.abs(kept.crewPos.y * vh - b1.y) < 3, JSON.stringify(kept));
+    await sleep(6000);                      // a crew tick, now with the saved place: the board stays
+    const b3 = await findBox('board');
+    assert.ok(Math.abs(b3.x - b2.x) < 2 && Math.abs(b3.y - b2.y) < 2 && Math.abs(b3.w - b2.w) < 2, 'it stays: ' + JSON.stringify([b2, b3]));
+    const clicks = (await cdp('Runtime.evaluate', { expression: 'window.e2eClicks', returnByValue: true }, sessionId)).result.value;
+    assert.strictEqual(clicks, 0, 'the game page saw no clicks');
+    const shot2 = await cdp('Page.captureScreenshot', { format: 'png' }, sessionId);
+    fs.writeFileSync(out.replace(/\.png$/, '-moved.png'), Buffer.from(shot2.data, 'base64'));
+    console.log('ok   the board is a window: dragged, resized to', kept.crewScale + '%, kept there; the game saw no clicks');
   } catch (e) {
     console.log('FAIL', e.stack);
     process.exitCode = 1;

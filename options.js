@@ -111,7 +111,7 @@ $('save').addEventListener('click', async () => {
     return;
   }
   if (cfg.userId && !/^\d{15,22}$/.test(cfg.userId)) { say('Το Discord ID είναι μόνο ψηφία.', true); return; }
-  cfg.crewScale = Math.min(160, Math.max(60, cfg.crewScale || 100));
+  cfg.crewScale = Math.min(200, Math.max(50, cfg.crewScale || 100));
   await chrome.storage.sync.set(login ? { ...cfg, crewLogin: login } : cfg);
   $('crewPassword').value = '';
   showLogin(cfg.name);

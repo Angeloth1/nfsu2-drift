@@ -176,7 +176,7 @@ async function leaveOldCrew(code, server, who) {
 async function crewTick(msg) {
   const cfg = await settings();
   const code = Crew.normCode(cfg.crewCode);
-  const view = { code, cfg: { show: cfg.crewShow, corner: cfg.crewCorner, scale: cfg.crewScale,
+  const view = { code, cfg: { show: cfg.crewShow, corner: cfg.crewCorner, scale: cfg.crewScale, pos: cfg.crewPos,
                               compactInRace: cfg.crewCompact } };
   const status = { t: Date.now(), feed: msg.feed || null, now: msg.now, active: msg.active, name: cfg.name, code,
                    server: cfg.crewServer };

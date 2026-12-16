@@ -1,5 +1,7 @@
 // The crew board drawn by the extension inside the page's #ext-overlay (feeds.txt, Zero-mark extension contract).
 // Everything from the crew server is text set with textContent: names come from other people.
+// Like a window: dragged with the mouse, resized from its bottom-right corner. Only the board itself takes the
+// mouse (the rest of the overlay lets it through to the game), and its clicks never reach the page or the game.
 (function (root) {
   'use strict';
 
@@ -8,9 +10,16 @@
   .board { position: absolute; width: 330px; padding: 10px 14px 12px; border-radius: 12px;
     background: rgba(13, 13, 13, var(--bg, .78)); border-right: 3px solid var(--accent, #c8f088); color: #fff;
     font: 600 13px/1.3 system-ui, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, .6); pointer-events: none; transition: opacity .25s;
-    transform: scale(var(--scale, 1)); }
-  .board.hidden { opacity: 0; }
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .6); pointer-events: auto; cursor: move; user-select: none;
+    transition: opacity .25s, box-shadow .15s; transform: scale(var(--scale, 1)); touch-action: none; }
+  .board.hidden { opacity: 0; pointer-events: none; }
+  .board:hover, .board.moving { box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
+  .board[data-corner="custom"] { transform-origin: top left; }
+  .sizer { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; opacity: 0;
+    transition: opacity .15s; background: linear-gradient(135deg, transparent 55%, rgba(255, 255, 255, .55) 55%,
+    rgba(255, 255, 255, .55) 62%, transparent 62%, transparent 72%, rgba(255, 255, 255, .55) 72%,
+    rgba(255, 255, 255, .55) 79%, transparent 79%); border-bottom-right-radius: 12px; }
+  .board:hover .sizer, .board.moving .sizer { opacity: 1; }
   .board[data-corner="top-right"] { right: 2.5%; top: 14%; transform-origin: top right; }
   .board[data-corner="top-left"] { left: 2.5%; top: 14%; transform-origin: top left; }
   .board[data-corner="mid-right"] { right: 2.5%; top: 50%; transform: translateY(-50%) scale(var(--scale, 1)); transform-origin: right center; }
@@ -59,26 +68,109 @@
     offline: 'Ο server της crew δεν απαντάει', menu: 'στο μενού',
   };
 
-  function create(host) {
+  const SCALE_MIN = 0.5, SCALE_MAX = 2;
+  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  const posOk = (p) => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
+
+  // onPlace({ pos: { x, y }, scale }): the board was moved or resized (x, y: its top-left corner as fractions of
+  // the overlay), to be saved in the settings.
+  function create(host, onPlace) {
     const holder = document.createElement('div');
     holder.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
     const shadow = holder.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
     style.textContent = CSS;
     const board = h('div', 'board hidden');
+    const sizer = h('div', 'sizer');
+    sizer.title = 'Μέγεθος';
+    board.title = 'Σύρε για να το μετακινήσεις, από την κάτω δεξιά γωνία αλλάζει μέγεθος';
     board.dataset.corner = 'top-right';
     shadow.append(style, board);
     host.appendChild(holder);
 
+    // Where the board is: a corner from the settings, or where the player left it. A drag shows at once and holds
+    // until the settings say the same (they come back with the next crew tick), or for 20 s.
+    let cfgNow = {}, local = null, scale = 1;
+    function place() {
+      let corner = cfgNow.corner || 'top-right', pos = cfgNow.pos, s = (cfgNow.scale || 100) / 100;
+      if (local) {
+        const same = corner === 'custom' && posOk(pos) && Math.abs(pos.x - local.pos.x) < 1e-3
+          && Math.abs(pos.y - local.pos.y) < 1e-3 && Math.abs(s - local.scale) < 0.01;
+        if (same || Date.now() - local.at > 20000) local = null;
+        else { corner = 'custom'; pos = local.pos; s = local.scale; }
+      }
+      if (corner === 'custom' && !posOk(pos)) corner = 'top-right';
+      scale = clamp(s, SCALE_MIN, SCALE_MAX);
+      board.dataset.corner = corner;
+      board.style.setProperty('--scale', String(scale));
+      board.style.left = corner === 'custom' ? `${clamp(pos.x, 0, 1) * 100}%` : '';
+      board.style.top = corner === 'custom' ? `${clamp(pos.y, 0, 1) * 100}%` : '';
+    }
+
+    // Dragging and resizing. The clicks stop here: the page and the game never see them, and the game keeps the focus.
+    const swallow = (e) => { e.stopPropagation(); e.preventDefault(); };
+    for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel']) {
+      board.addEventListener(type, swallow, { passive: false });
+    }
+    board.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || board.classList.contains('hidden')) return;
+      swallow(e);
+      const area = holder.getBoundingClientRect(), r = board.getBoundingClientRect();
+      if (!area.width || !area.height) return;
+      const resize = e.composedPath()[0] === sizer;
+      const start = { x: e.clientX, y: e.clientY, left: r.left - area.left, top: r.top - area.top, w: r.width,
+                      h: r.height, scale };
+      let moved = false;
+      board.setPointerCapture(e.pointerId);
+      board.classList.add('moving');
+      const move = (ev) => {
+        swallow(ev);
+        const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+        moved = true;
+        let left = start.left, top = start.top, s = start.scale;
+        if (resize) {
+          const base = start.w / start.scale;              // the board's width at 100 %
+          const most = Math.min(SCALE_MAX, (area.width - left) / base, (area.height - top) / (start.h / start.scale));
+          s = clamp((start.w + Math.max(dx, dy * start.w / start.h)) / base, SCALE_MIN, Math.max(SCALE_MIN, most));
+        } else {
+          left = clamp(start.left + dx, 0, Math.max(0, area.width - start.w));
+          top = clamp(start.top + dy, 0, Math.max(0, area.height - start.h));
+        }
+        local = { pos: { x: left / area.width, y: top / area.height }, scale: Math.round(s * 100) / 100, at: Date.now() };
+        place();
+      };
+      const end = (ev) => {
+        swallow(ev);
+        board.removeEventListener('pointermove', move);
+        board.removeEventListener('pointerup', end);
+        board.removeEventListener('pointercancel', end);
+        board.classList.remove('moving');
+        try { board.releasePointerCapture(ev.pointerId); } catch (_) { /* already released */ }
+        if (moved && local) {
+          local.at = Date.now();
+          if (onPlace) onPlace({ pos: local.pos, scale: local.scale });
+        }
+      };
+      board.addEventListener('pointermove', move);
+      board.addEventListener('pointerup', end);
+      board.addEventListener('pointercancel', end);
+    });
+
     function render(state, cfg = {}) {
-      board.dataset.corner = cfg.corner || 'top-right';
-      board.style.setProperty('--scale', String((cfg.scale || 100) / 100));
+      cfgNow = cfg;
+      place();
       board.style.setProperty('--accent', cfg.accent || '#c8f088');
       board.style.setProperty('--bg', String((cfg.opacity == null ? 78 : cfg.opacity) / 100));
       const b = state && state.board;
       if (!state || !state.code || cfg.show === false || (!b && !state.error)) { board.classList.add('hidden'); return; }
       board.classList.remove('hidden');
       board.replaceChildren();
+      fill(state, cfg, b);
+      board.appendChild(sizer);
+    }
+
+    function fill(state, cfg, b) {
 
       const head = h('div', 'head');
       const left = h('span', null, `${TXT.crew} · `);

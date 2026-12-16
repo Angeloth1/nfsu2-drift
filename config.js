@@ -5,7 +5,7 @@ globalThis.NFSU2Config = {
   CREW_SERVER: '',
   DEFAULTS: {
     name: '', crewCode: '', crewServer: '',
-    crewShow: true, crewCorner: 'top-right', crewScale: 100, crewCompact: true,
+    crewShow: true, crewCorner: 'top-right', crewScale: 100, crewPos: null, crewCompact: true,
     webhook: '', userId: '',
     postEnd: true, postStart: false, postQuit: false,
     roamBest: true, roamMin: 0, raceDriftMin: 0, attachJson: true,

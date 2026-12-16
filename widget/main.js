@@ -7,7 +7,7 @@
   const KINDS = new Set(['circuit', 'sprint', 'drag', 'drift', 'streetx', 'url']);
   const DEFAULTS = { corner: 'mid-right', roamCorner: 'top-left', scale: 100, opacity: 78, accent: '#c8f088',
                      pace: true, pops: true, roam: true, races: false, finalCard: true, crew: true,
-                     crewCorner: 'top-right' };
+                     crewCorner: 'top-right', crewScale: 100 };
   const CURVE_MAX = 1200;   // seconds of race kept for the pace comparison
 
   const n = (x) => Math.round(x || 0).toLocaleString('en-US');
@@ -160,7 +160,8 @@
     board.style.setProperty('--scale', String(cfg.scale / 100));
     board.style.setProperty('--accent', cfg.accent);
     board.style.setProperty('--bg', `rgba(13, 13, 13, ${cfg.opacity / 100})`);
-    for (const p of ['--scale', '--accent', '--bg']) crewEl.style.setProperty(p, board.style.getPropertyValue(p));
+    for (const p of ['--accent', '--bg']) crewEl.style.setProperty(p, board.style.getPropertyValue(p));
+    crewEl.style.setProperty('--scale', String(Math.min(200, Math.max(50, Number(cfg.crewScale) || 100)) / 100));
     crewEl.dataset.corner = cfg.crewCorner;
   }
 
