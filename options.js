@@ -86,7 +86,7 @@ $('save').addEventListener('click', async () => {
     }
     // Host access for the crew server is asked for here, on the click, only for that address.
     const ok = await chrome.permissions.request({ origins: [origin + '/*'] });
-    if (!ok) { say('Χωρίς την άδεια ο Chrome δεν αφήνει την επέκταση να μιλήσει με τον server της crew.', true); return; }
+    if (!ok) { say('Χωρίς την άδεια ο browser δεν αφήνει την επέκταση να μιλήσει με τον server της crew.', true); return; }
   }
   const password = $('crewPassword').value;
   let login = null;

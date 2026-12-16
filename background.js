@@ -1,6 +1,7 @@
-// Service worker: the extension's backend. It keeps this player's crew entry and syncs it with the crew server,
-// sends results to a Discord webhook, and keeps personal bests and a race history.
-importScripts('config.js', 'crew.js', 'format.js', 'sample.js');
+// The extension's backend (a service worker in Chrome and Edge, background scripts in Firefox). It keeps this
+// player's crew entry and syncs it with the crew server, sends results to a Discord webhook, and keeps personal
+// bests and a race history.
+if (typeof importScripts === 'function') importScripts('config.js', 'crew.js', 'format.js', 'sample.js');   // Firefox: in manifest
 
 const F = globalThis.NFSU2Format;
 const Crew = globalThis.NFSU2Crew;

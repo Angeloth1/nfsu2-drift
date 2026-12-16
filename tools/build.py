@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Build the three zips in dist/:
-  nfsu2-scoreboard.zip           the in-game widget (its manifest checked against https://nfsu2.xyz/widgets.txt)
-  nfsu2-drift-reporter-X.zip     the Chrome extension
-  nfsu2-crew-server.zip          the crew server, for any host that runs Python
+"""Build the zips in dist/:
+  nfsu2-scoreboard.zip                 the in-game widget (its manifest checked against https://nfsu2.xyz/widgets.txt)
+  nfsu2-drift-reporter-X.zip           the extension for Chrome and Edge
+  nfsu2-drift-reporter-X-firefox.zip   the same for Firefox (background scripts, a fixed add-on id)
+  nfsu2-crew-server.zip                the crew server, for any host that runs Python
 
   python3 tools/build.py [--crew-server URL]
 
@@ -14,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / 'dist'
+FIREFOX_ID = 'nfsu2-drift@angeloth1'
 
 
 def check_widget(m):
@@ -93,8 +95,14 @@ def main():
         host = re.sub(r':\d+$', '', server)          # host permissions match every port
         ext['host_permissions'].append(host + '/*')
         print(f'crew server: {server}')
-    files.insert(0, ('manifest.json', json.dumps(ext, indent=2, ensure_ascii=False).encode()))
-    zip_files(DIST / f"nfsu2-drift-reporter-{ext['version']}.zip", files)
+    zip_files(DIST / f"nfsu2-drift-reporter-{ext['version']}.zip",
+              [('manifest.json', json.dumps(ext, indent=2, ensure_ascii=False).encode())] + files)
+    # Firefox: background scripts instead of a service worker, and a fixed id (sync storage, updates).
+    ff = json.loads(json.dumps(ext))
+    ff['background'] = {'scripts': ['config.js', 'crew.js', 'format.js', 'sample.js', 'background.js']}
+    ff['browser_specific_settings'] = {'gecko': {'id': FIREFOX_ID, 'strict_min_version': '128.0'}}
+    zip_files(DIST / f"nfsu2-drift-reporter-{ext['version']}-firefox.zip",
+              [('manifest.json', json.dumps(ff, indent=2, ensure_ascii=False).encode())] + files)
 
     zip_files(DIST / 'nfsu2-crew-server.zip', [('crew_server.py', ROOT / 'server' / 'crew_server.py'),
                                                ('requirements.txt', b''),
