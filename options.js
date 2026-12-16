@@ -13,15 +13,26 @@ async function nameHolder(server, code, name, login) {
 }
 function say(t, err) { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; }
 
+// A server of the player's own, not the one this version has in it, is shown, so it is not kept by mistake.
+function showServer() {
+  const typed = $('crewServer').value.trim();
+  const own = !!typed && !!CREW_SERVER && !Crew.sameServer(typed, CREW_SERVER);
+  $('serverNote').hidden = !own;
+  $('serverNote').textContent = own
+    ? `Δικός σου server. Αυτή η έκδοση έχει μέσα της τον ${CREW_SERVER}: σβήσε το πεδίο για να πας σε αυτόν.` : '';
+  return own;
+}
+$('crewServer').addEventListener('input', showServer);
+
 chrome.storage.sync.get(DEFAULTS).then((cfg) => {
-  if (!cfg.crewServer) cfg.crewServer = CREW_SERVER;
+  if (!cfg.crewServer || Crew.sameServer(cfg.crewServer, CREW_SERVER)) cfg.crewServer = CREW_SERVER;
   for (const [k, v] of Object.entries(cfg)) {
     const el = $(k);
     if (!el) continue;
     if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
   }
   $('welcome').hidden = !!cfg.name;
-  $('serverBox').open = !cfg.crewServer;
+  $('serverBox').open = showServer() || !cfg.crewServer;
   showLogin(cfg.name);
 });
 
@@ -105,7 +116,8 @@ $('save').addEventListener('click', async () => {
       return;
     }
   }
-  if (cfg.crewServer === CREW_SERVER) cfg.crewServer = '';
+  if (Crew.sameServer(cfg.crewServer, CREW_SERVER)) cfg.crewServer = '';
+  else cfg.crewServer = (cfg.crewServer || '').trim().replace(/\/+$/, '');
   if (cfg.webhook && !/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+/.test(cfg.webhook)) {
     say('Το webhook δεν μοιάζει με webhook του Discord.', true);
     return;

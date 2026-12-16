@@ -20,6 +20,7 @@
   .row label { margin: 0; font-weight: 400; }
   small { color: #999; display: block; margin-top: 2px; }
   small#loginState.ok { color: #c8f088; }
+  small.warn { color: #f0c060; } small[hidden] { display: none; }
   details { margin-top: 12px; color: #bbb; }
   button { padding: 8px 16px; border: 0; border-radius: 6px; font: inherit; cursor: pointer;
     background: #c8f088; color: #111; font-weight: 700; }
@@ -72,6 +73,7 @@
   <label for="crewServer">Διεύθυνση</label>
   <input type="url" id="crewServer" placeholder="https://… (η διεύθυνση του server της crew)">
   <small>Ίδιος για όλη την crew. Στην αποθήκευση ο browser ζητάει άδεια για αυτή τη διεύθυνση.</small>
+  <small id="serverNote" class="warn" hidden></small>
 </details>
 
 <h2>Ο πίνακας της crew στο παιχνίδι</h2>

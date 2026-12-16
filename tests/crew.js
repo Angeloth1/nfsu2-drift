@@ -84,6 +84,18 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     assert.ok(!C.mergeMember(local, { ...remote, day: '2001-01-01' }), 'another evening is not merged');
   });
 
+  await test('the same server written differently is one server; another server is not', () => {
+    const S = 'https://nfsu2-crew.example.workers.dev';
+    for (const same of [S, S + '/', S + '//', ' ' + S + '/ ', 'https://NFSU2-Crew.Example.workers.dev/']) {
+      assert.ok(C.sameServer(same, S), same);
+    }
+    for (const other of ['https://nfsu2-crew-test.example.workers.dev', 'http://nfsu2-crew.example.workers.dev',
+                         S + ':8443', S + '/x', '', null, 'not a url']) {
+      assert.ok(!C.sameServer(other, S), String(other));
+    }
+    assert.ok(!C.sameServer('', ''), 'no address is no server');
+  });
+
   await test('login: the admin tool makes the same key from a name and a password as the extension', async () => {
     const py = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); from crew_admin import derive_key;'
       + ' print(derive_key(sys.argv[2], sys.argv[3]))', path.join(__dirname, '..', 'tools'), 'Νίκος-admin', 'σωστό άλογο μπαταρία'],

@@ -308,6 +308,14 @@
     if (!res.ok && res.status !== 404) throw new Error(`crew leave ${res.status}`);
     return true;
   }
+  // Whether two addresses are the same crew server written differently: a '/' at the end, capitals in the host.
+  function sameServer(a, b) {
+    const norm = (u) => {
+      try { const x = new URL(String(u || '').trim()); return x.origin + x.pathname.replace(/\/+$/, ''); } catch (_) { return null; }
+    };
+    const x = norm(a);
+    return x !== null && x === norm(b);
+  }
   // http only to this computer: anywhere else the crew code and the secret would cross the internet in clear.
   function serverOk(url) {
     let u;
@@ -318,7 +326,7 @@
   }
 
   const api = { ONLINE_MS, SAME_RACE_MS, codeOk, normCode, newCode, nameKey, nameHolder, newIdentity, identityOk,
-                LOGIN_MIN, deriveLogin, mergeMember, packBody, scrubLog,
+                LOGIN_MIN, deriveLogin, mergeMember, packBody, scrubLog, sameServer,
                 randomToken, sessionDay,
                 nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
                 serverOk, forWidget, WIDGET_MSG };

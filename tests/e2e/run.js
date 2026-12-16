@@ -19,9 +19,13 @@ function extensionCopy() {
   for (const f of ['manifest.json', 'config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js',
                    'format.js', 'sample.js', 'ext.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html',
                    'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
-  // The settings a player would type in the options page, and access to the local crew server.
+  // The settings a player would type in the options page, and access to the local crew server. That server is also
+  // the one this build has in it (tools/build.py --crew-server), and the saved address is the same one with a '/' at
+  // the end: it must count as the build's own server, not as one of the player's (a tester's test build went to the
+  // real server that way).
   const cfg = fs.readFileSync(path.join(dir, 'config.js'), 'utf8')
-    .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}'`);
+    .replace("CREW_SERVER: ''", `CREW_SERVER: 'http://127.0.0.1:${CREW_PORT}'`)
+    .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}/'`);
   fs.writeFileSync(path.join(dir, 'config.js'), cfg);
   const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   man.host_permissions.push('http://127.0.0.1/*');
@@ -167,6 +171,7 @@ function chrome() {
     assert.match(logText, /Αγώνας ξεκίνησε: drift «City Lights»/);
     assert.match(logText, /drift \+58,151/);
     assert.match(logText, /Crew online: .*Alex/);
+    assert.ok(logText.includes(`συνδέθηκε στο http://127.0.0.1:${CREW_PORT}, `), 'the build\'s own server, not a saved "…/"');
     assert.match(logText, /Το widget δείχνει τον πίνακα της crew/);
     await read("document.getElementById('recBtn').click()");
     await sleep(8000);
@@ -214,6 +219,12 @@ function chrome() {
       saved = await inOptions("document.getElementById('msg').textContent + ' ' + document.getElementById('msg').className");
     }
     assert.match(saved, /Αποθηκεύτηκε/, saved);
+    assert.strictEqual(await inOptions("chrome.storage.sync.get('crewServer').then((c) => c.crewServer)"), '',
+      'the build\'s own server is saved as no address');
+    assert.strictEqual(await inOptions("document.getElementById('serverNote').hidden"), true);
+    assert.match(await inOptions("const f = document.getElementById('crewServer'); f.value = 'https://elsewhere.example';"
+      + " f.dispatchEvent(new Event('input')); document.getElementById('serverNote').hidden ? '' : document.getElementById('serverNote').textContent"),
+      /Δικός σου server.*127\.0\.0\.1/, 'another server is shown as the player\'s own');
     assert.match(await inOptions("document.getElementById('loginState').textContent"), /κατοχυρωμένο με κωδικό/);
     const login = await require(path.join(ROOT, 'crew.js')).deriveLogin('Alex', 'hunter22');
     let after = {};
