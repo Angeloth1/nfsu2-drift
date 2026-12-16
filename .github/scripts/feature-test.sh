@@ -34,6 +34,7 @@ BODY=$(mktemp)
   echo
   echo "1. Κατέβασε: [Chrome / Edge]($DL/nfsu2-drift-reporter-$VER.zip) · [Firefox]($DL/nfsu2-drift-reporter-$VER-firefox.zip) · [widget]($DL/nfsu2-scoreboard.zip)"
   echo "2. Απενεργοποίησε την κανονική έκδοση και φόρτωσε αυτή (Chrome/Edge: Load unpacked · Firefox: about:debugging)."
+  echo "   Στα Widgets του παιχνιδιού μπαίνει μόνο το zip του widget, όχι αρχεία της επέκτασης."
   echo "   Μιλάει μόνο με τον test server: φτιάξε μια crew για το τεστ, μην βάλεις τον κωδικό της κανονικής."
   echo "3. Δοκίμασε όσα γράφουν οι σημειώσεις παρακάτω, και ό,τι παίζεις συνήθως."
   echo "4. Γράψε εδώ ένα σχόλιο που αρχίζει με:"

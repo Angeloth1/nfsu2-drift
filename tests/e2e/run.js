@@ -17,7 +17,8 @@ function extensionCopy() {
   const dir = path.join(tmp, 'ext');
   fs.mkdirSync(dir);
   for (const f of ['manifest.json', 'config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js',
-                   'format.js', 'sample.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html', 'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+                   'format.js', 'sample.js', 'ext.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html',
+                   'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
   // The settings a player would type in the options page, and access to the local crew server.
   const cfg = fs.readFileSync(path.join(dir, 'config.js'), 'utf8')
     .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}'`);
@@ -37,6 +38,8 @@ function site(bg) {
   for (const f of ['style.css', 'main.js']) fs.copyFileSync(path.join(ROOT, 'widget', f), path.join(dir, 'widget', f));
   fs.copyFileSync(path.join(ROOT, 'core.js'), path.join(dir, 'widget', 'core.js'));
   if (bg) fs.copyFileSync(bg, path.join(dir, 'bg.png'));
+  // The extension's pages as a player might add them to the game as widgets: a single .html each, no scripts.
+  for (const f of ['options.html', 'log.html', 'admin.html']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, 'as-widget-' + f));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(tmp, 'key.pem'),
     '-out', path.join(tmp, 'cert.pem'), '-days', '1', '-subj', '/CN=nfsu2.xyz', '-addext', 'subjectAltName=DNS:nfsu2.xyz'],
     { stdio: 'ignore' });
@@ -157,6 +160,8 @@ function chrome() {
     const status = await read("document.getElementById('status').innerText");
     const logText = await read("document.getElementById('log').innerText");
     console.log('--- log page status ---\n' + status + '\n--- log ---\n' + logText);
+    assert.deepStrictEqual(await read("[getComputedStyle(document.querySelector('.not-ext')).display, getComputedStyle(document.querySelector('.page')).display]"),
+      ['none', 'block'], 'in the extension the page shows, not the note');
     assert.match(status, /συνδεδεμένο/);
     assert.match(logText, /Το παιχνίδι απάντησε/);
     assert.match(logText, /Αγώνας ξεκίνησε: drift «City Lights»/);
@@ -168,6 +173,23 @@ function chrome() {
     const recInfo = await read("document.getElementById('recInfo').textContent");
     assert.match(recInfo, /^γράφει · καταγραφή: \d\d:\d\d \([\d,]+ frames\)$/, 'the recording has frames: ' + recInfo);
     console.log('ok   the recording runs:', recInfo);
+
+    // An extension page added to the game as a widget: only a short note on a transparent background, so the game
+    // is not covered (a tester saw the whole options page over the game and thought it froze).
+    for (const f of ['options.html', 'log.html', 'admin.html']) {
+      const t = await cdp('Target.createTarget', { url: `https://nfsu2.xyz:${WEB_PORT}/as-widget-${f}` });
+      const s = await cdp('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+      await sleep(800);
+      const v = (await cdp('Runtime.evaluate', { returnByValue: true, expression: `(() => {
+        const n = document.querySelector('.not-ext'), p = document.querySelector('.page'), r = n.getBoundingClientRect();
+        return [getComputedStyle(n).display, getComputedStyle(p).display, getComputedStyle(document.body).backgroundColor,
+                getComputedStyle(document.documentElement).backgroundColor, r.width * r.height < innerWidth * innerHeight / 8, n.innerText];
+      })()` }, s.sessionId)).result.value;
+      assert.deepStrictEqual(v.slice(0, 5), ['block', 'none', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', true], f + ': ' + JSON.stringify(v));
+      assert.match(v[5], /δεν είναι widget/);
+      await cdp('Target.closeTarget', { targetId: t.targetId });
+    }
+    console.log('ok   an extension page added to the game as a widget shows only a short note, the game stays visible');
 
     const crew = await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/members.json`)).json();
     const me = Object.values(crew).find((m) => m.name === 'Alex');
