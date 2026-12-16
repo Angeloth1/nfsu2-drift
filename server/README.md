@@ -40,11 +40,13 @@ Tests, τοπικά με το `wrangler dev`: `node tests/worker.js`.
   κανείς δεν μπορεί πια να σβήσει την εγγραφή.
 - **Κάποιος που δεν πρέπει να είναι στην crew.**
 
-**Όνομα και κωδικός admin.** Από αυτά βγαίνει το κλειδί admin, με τον ίδιο τρόπο που βγαίνει το login ενός παίκτη
-(PBKDF2). Ο server κρατάει μόνο το κλειδί, ποτέ τον κωδικό. Τα ορίζεις στο δικό σου terminal:
+**Όνομα και κωδικός admin.** Από αυτά βγαίνει το κλειδί admin, στον δικό σου υπολογιστή, με τον ίδιο τρόπο που
+βγαίνει το login ενός παίκτη (PBKDF2). Ο κωδικός δεν φεύγει ποτέ από τον υπολογιστή. Ο server παίρνει μόνο το SHA-256
+του κλειδιού, οπότε ό,τι κρατάει δεν βάζει κανέναν μέσα. Το ίδιο το κλειδί πάει μόνο στο header κάθε αιτήματος admin,
+μέσω HTTPS. Τα ορίζεις στο δικό σου terminal:
 ```
-python3 tools/crew_admin.py set-password           # Cloudflare: ρωτάει όνομα και κωδικό, και κάνει wrangler secret put ADMIN_KEY
-python3 tools/crew_admin.py set-password --print   # Python: τυπώνει το CREW_ADMIN_KEY για το περιβάλλον του crew_server.py
+python3 tools/crew_admin.py set-password           # Cloudflare: ρωτάει όνομα και κωδικό, και κάνει wrangler secret put ADMIN_KEY_HASH
+python3 tools/crew_admin.py set-password --print   # Python: τυπώνει το CREW_ADMIN_HASH για το περιβάλλον του crew_server.py
 ```
 Ο κωδικός θέλει τουλάχιστον 10 χαρακτήρες. Για να τον αλλάξεις, ξανατρέχεις το `set-password`.
 
@@ -62,7 +64,7 @@ python3 tools/crew_admin.py set-password --print   # Python: τυπώνει το
 python3 tools/crew_admin.py https://…                           # οι crews
 python3 tools/crew_admin.py https://… ΚΩΔΙΚΟΣ                   # τα μέλη: id, όνομα, πότε φάνηκαν
 python3 tools/crew_admin.py https://… ΚΩΔΙΚΟΣ --logs [ΟΝΟΜΑ]    # τα Live logs (όλων, ή ενός)
-python3 tools/crew_admin.py https://… ΚΩΔΙΚΟΣ --remove ΟΝΟΜΑ    # σβήνει ένα μέλος (ή με το id του)
+python3 tools/crew_admin.py https://… ΚΩΔΙΚΟΣ --remove ΟΝΟΜΑ…   # σβήνει μέλη, με όνομα ή id (ένα login για όλα)
 ```
 Ρωτάει όνομα και κωδικό admin, ή παίρνει το κλειδί από τη μεταβλητή `CREW_ADMIN_KEY`.
 

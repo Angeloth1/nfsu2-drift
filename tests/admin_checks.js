@@ -2,7 +2,11 @@
 // tests/worker.js: the Cloudflare Worker).
 'use strict';
 const assert = require('assert');
+const crypto = require('crypto');
 const C = require('../crew.js');
+
+// What the server keeps of the admin key (CREW_ADMIN_HASH, the Worker secret ADMIN_KEY_HASH).
+const keyHash = (key) => crypto.createHash('sha256').update(key).digest('hex');
 
 const adminGet = (base, p, key) => fetch(base + p, { headers: key ? { 'X-Admin-Key': key } : {} });
 
@@ -23,6 +27,7 @@ async function logsReachOnlyTheAdmin(base, ADMIN, code) {
   const p = `/crews/${code}/logs.json`;
   assert.strictEqual((await adminGet(base, p)).status, 403, 'no key');
   assert.strictEqual((await adminGet(base, p, 'y'.repeat(40))).status, 403, 'a wrong key');
+  assert.strictEqual((await adminGet(base, p, keyHash(ADMIN))).status, 403, 'what the server keeps is not a key');
   const logs = await (await adminGet(base, p, ADMIN)).json();
   assert.deepStrictEqual(Object.keys(logs).sort(), [A.id, B.id].sort());
   const a = logs[A.id], texts = a.lines.map(([, x]) => x);
@@ -62,4 +67,4 @@ async function adminLockout(base, ADMIN) {
   assert.strictEqual((await adminGet(base, '/admin/crews.json', ADMIN)).status, 429, 'locked out, even with the right key');
 }
 
-module.exports = { logsReachOnlyTheAdmin, logsKept, adminLockout };
+module.exports = { keyHash, logsReachOnlyTheAdmin, logsKept, adminLockout };

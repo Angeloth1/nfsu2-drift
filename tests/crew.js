@@ -91,6 +91,14 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     assert.strictEqual(py.stdout.trim(), (await C.deriveLogin('Νίκος-admin', 'σωστό άλογο μπαταρία')).secret, py.stderr);
   });
 
+  await test('admin: the server is given only the SHA-256 of the key, the same in the tool and in the tests', () => {
+    const key = 'k'.repeat(43);
+    const py = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); from crew_admin import key_hash;'
+      + ' print(key_hash(sys.argv[2]))', path.join(__dirname, '..', 'tools'), key], { encoding: 'utf8' });
+    assert.strictEqual(py.stdout.trim(), Admin.keyHash(key), py.stderr);
+    assert.match(py.stdout.trim(), /^[0-9a-f]{64}$/);
+  });
+
   await test('log lines: as many as fit in one update, webhooks and other crews\' codes taken out', () => {
     const m = C.emptyMember('Alex', T0);
     const lines = Array.from({ length: 80 }, (_, i) => ({ t: T0 - i, text: 'Ο πίνακας της crew '.repeat(12) + i }));
@@ -251,7 +259,7 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
   }
 
   const ADMIN = 'test-admin-key-0123456789abcdef0123456789';
-  process.env.CREW_ADMIN_KEY = ADMIN;      // the servers below inherit it
+  process.env.CREW_ADMIN_HASH = Admin.keyHash(ADMIN);      // the servers below inherit it: the hash, not the key
   let { proc, base } = await startServer(['--file', '', '--timeout', '1', '--burst', '1000']);
   try {
     const code = '7K2Q-M9XD';
@@ -334,16 +342,17 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.strictEqual((await del(u, first.secret)).status, 429);
     });
     await test('server: the admin key removes any member (a name held by a removed install)', async () => {
-      const c3 = 'ADMN-0001', LOST = C.newIdentity();
+      const c3 = 'ADMN-0001', LOST = C.newIdentity(), GONE = C.newIdentity();
       await C.push(fetch, base, c3, LOST, C.emptyMember('Nikolas', Date.now()));
+      await C.push(fetch, base, c3, GONE, C.emptyMember('Petros', Date.now()));
       await assert.rejects(C.push(fetch, base, c3, ALEX, C.emptyMember('Nikolas', Date.now())), (e) => e.nameTaken);
       const u = `${base}/crews/${c3}/members/${LOST.id}.json`;
       assert.strictEqual((await fetch(u, { method: 'DELETE', headers: { 'X-Admin-Key': 'x'.repeat(40) } })).status, 403);
       const tool = (...args) => spawnSync('python3', [path.join(__dirname, '..', 'tools', 'crew_admin.py'), base, c3, ...args],
         { encoding: 'utf8', env: { ...process.env, CREW_ADMIN_KEY: ADMIN } });
       assert.match(tool().stdout, new RegExp(`${LOST.id}\\s+Nikolas\\s+seen .* holds the name`));
-      const r = tool('--remove', 'Nikolas');
-      assert.match(r.stdout, /removed Nikolas/, r.stderr);
+      const r = tool('--remove', 'Nikolas', GONE.id);       // several at once, by name or id
+      assert.match(r.stdout, /removed Nikolas[^]*removed Petros/, r.stderr);
       await C.push(fetch, base, c3, ALEX, C.emptyMember('Nikolas', Date.now()));        // the name is free again
       assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, c3)), [ALEX.id]);
       assert.strictEqual((await fetch(u, { method: 'DELETE', headers: { 'X-Admin-Key': ADMIN } })).status, 404);

@@ -10,8 +10,10 @@
 //   GET    /admin/crews.json                   -> the crews, with X-Admin-Key
 //   GET    /crews/{code}/logs.json             -> the Live logs the crew's extensions sent, with X-Admin-Key
 //
-// The admin key is the Worker secret ADMIN_KEY (tools/crew_admin.py set-password makes it from an admin name and a
-// password). Without it nobody is admin. An address that gives 10 wrong admin keys in an hour is locked out.
+// The admin key is made on the admin's computer from an admin name and a password (PBKDF2, as a player's login); the
+// server keeps only its SHA-256, the Worker secret ADMIN_KEY_HASH (tools/crew_admin.py set-password puts it there).
+// So neither the password nor the key is stored here. Without it nobody is admin. An address that gives 10 wrong
+// admin keys in an hour is locked out.
 //
 // Security model: see ../README.md. The crew code lets someone read and join a crew; an entry can be changed only
 // with the secret that first wrote it (the server keeps its SHA-256); one name per crew, first come first served;
@@ -423,7 +425,7 @@ export default {
     if (!allowed(addr, parseInt(env.BURST, 10) || BURST)) return reply(429, { error: 'slow down' });
     const path = url.search ? '' : url.pathname;
     const room = (code) => env.CREWS.get(env.CREWS.idFromName(code));
-    // The admin key, as a Worker secret (`wrangler secret put ADMIN_KEY`, or tools/crew_admin.py set-password).
+    // The admin key: its SHA-256 must be the Worker secret ADMIN_KEY_HASH (tools/crew_admin.py set-password).
     // null when the request carries it, else the refusal.
     const adminRefused = async () => {
       const gate = env.GATES.get(env.GATES.idFromName(addr || 'unknown'));
@@ -431,7 +433,8 @@ export default {
         return reply(429, { error: 'too many wrong admin keys, try again in an hour' });
       }
       const given = request.headers.get('X-Admin-Key') || '';
-      const ok = !!env.ADMIN_KEY && env.ADMIN_KEY.length >= 32 && sameHash(await sha256(given), await sha256(env.ADMIN_KEY));
+      const want = String(env.ADMIN_KEY_HASH || '').trim().toLowerCase();
+      const ok = /^[0-9a-f]{64}$/.test(want) && given.length >= 32 && sameHash(await sha256(given), want);
       if (ok) return null;
       await gate.fail('admin');
       return reply(403, { error: 'wrong admin key' });

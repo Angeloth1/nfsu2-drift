@@ -21,7 +21,7 @@ async function test(name, fn) {
 
 function start(persist) {
   const args = ['wrangler', 'dev', '--local', '--ip', '127.0.0.1', '--port', String(PORT), '--persist-to', persist,
-    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--var', `ADMIN_KEY:${ADMIN}`, '--var', 'LOG_SAVE_MS:1000', '--show-interactive-dev-session=false'];
+    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--var', `ADMIN_KEY_HASH:${Admin.keyHash(ADMIN)}`, '--var', 'LOG_SAVE_MS:1000', '--show-interactive-dev-session=false'];
   const proc = spawn('npx', args, { cwd: DIR, detached: true,
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' } });
   let out = '';

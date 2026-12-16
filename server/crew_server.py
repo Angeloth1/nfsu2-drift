@@ -16,8 +16,10 @@ else 8787. The crews are kept in --file (default crews.json beside this script, 
   GET    /admin/crews.json                   -> the crews, with X-Admin-Key
   GET    /crews/{code}/logs.json             -> the Live logs the crew's extensions sent, with X-Admin-Key
 
-The admin key is the CREW_ADMIN_KEY environment variable (tools/crew_admin.py set-password makes it from an admin
-name and a password). Without it nobody is admin. An address that gives 10 wrong admin keys in an hour is locked out.
+The admin key is made on the admin's computer from an admin name and a password (PBKDF2, as a player's login); the
+server keeps only its SHA-256, the CREW_ADMIN_HASH environment variable (tools/crew_admin.py set-password --print
+makes it). So neither the password nor the key is stored here. Without it nobody is admin. An address that gives 10
+wrong admin keys in an hour is locked out.
 
 Security model:
 - The crew code (8 random characters) is what lets someone read a crew. Only the admin can list crews.
@@ -61,6 +63,7 @@ LOG_LINE_CHARS = 200
 LOG_LINES_PER_PUT = 30
 LOG_IDS = 24                 # members (or would-be members) with a log, per crew
 WRONG_ADMIN_PER_HOUR = 10    # per address
+ADMIN_HASH = re.compile(r'[0-9a-f]{64}')    # the SHA-256 of the admin key, as CREW_ADMIN_HASH holds it
 NAME_HOLD_DAYS = 7           # a name stays its first holder's until they leave or go this long without playing
 FLUSH_S = 5
 RATE = 5                     # requests per second per address, with bursts up to BURST
@@ -442,8 +445,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.limiter.locked(addr, 'admin', WRONG_ADMIN_PER_HOUR):
             self.reply(429, {'error': 'too many wrong admin keys, try again in an hour'})
             return False
-        key, given = os.environ.get('CREW_ADMIN_KEY', ''), self.headers.get('X-Admin-Key') or ''
-        if len(key) < 32 or not hmac.compare_digest(secret_hash(given), secret_hash(key)):
+        want, given = os.environ.get('CREW_ADMIN_HASH', '').strip().lower(), self.headers.get('X-Admin-Key') or ''
+        if not ADMIN_HASH.fullmatch(want) or len(given) < 32 or not hmac.compare_digest(secret_hash(given), want):
             self.limiter.wrong(addr, 'admin')
             self.reply(403, {'error': 'wrong admin key'})
             return False

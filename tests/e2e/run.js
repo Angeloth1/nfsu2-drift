@@ -55,7 +55,7 @@ let ADMIN_KEY = '';
 async function seedCrew() {
   ADMIN_KEY = (await require(path.join(ROOT, 'crew.js')).deriveLogin(ADMIN_NAME, ADMIN_PASSWORD)).secret;
   procs.push(spawn('python3', [path.join(ROOT, 'server', 'crew_server.py'), '--host', '127.0.0.1', '--port', String(CREW_PORT),
-    '--file', ''], { stdio: 'ignore', env: { ...process.env, CREW_ADMIN_KEY: ADMIN_KEY } }));
+    '--file', ''], { stdio: 'ignore', env: { ...process.env, CREW_ADMIN_HASH: require('crypto').createHash('sha256').update(ADMIN_KEY).digest('hex') } }));
   await sleep(800);
   const now = Date.now();
   const day = require(path.join(ROOT, 'crew.js')).sessionDay(now);
