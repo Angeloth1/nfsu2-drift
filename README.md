@@ -183,6 +183,11 @@ Tests:
   `npm install` στο `server/cloudflare`.
 - `node tests/e2e/run.js`: η πραγματική επέκταση και το widget σε headless Chrome, πάνω σε ψεύτικη σελίδα του
   παιχνιδιού, με server και τρία ακόμα μέλη.
+- `python3 tools/safety.py --release`: οι έλεγχοι ασφαλείας μιας έκδοσης (μυστικά, άδειες, οι κανόνες του site).
+- `node tests/smoke.js https://…`: ένας σύντομος έλεγχος ενός server που τρέχει, μετά από deploy.
+
+Νέα έκδοση: μέσα από το branch `pre-release`, με ελέγχους, test server και tester πριν το `main`. Δες το
+[`RELEASING.md`](RELEASING.md).
 
 Build: `python3 tools/build.py [--crew-server https://…]` φτιάχνει στο `dist/` το widget, την επέκταση και τον
 Python server. Με `--crew-server`, η διεύθυνση του server μπαίνει μέσα στην επέκταση.

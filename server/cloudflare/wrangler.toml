@@ -24,3 +24,21 @@ new_sqlite_classes = ["CrewRoom", "Gate"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Directory"]
+
+# The test server, for the pre-release branch (.github/workflows/pre-release.yml): its own Worker, nfsu2-crew-test,
+# with its own crews and its own admin password (tools/crew_admin.py set-password --env test).
+# Durable Object bindings are not inherited by an environment, so they are repeated here.
+[env.test]
+name = "nfsu2-crew-test"
+
+[[env.test.durable_objects.bindings]]
+name = "CREWS"
+class_name = "CrewRoom"
+
+[[env.test.durable_objects.bindings]]
+name = "GATES"
+class_name = "Gate"
+
+[[env.test.durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"

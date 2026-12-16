@@ -1,0 +1,42 @@
+# A tester's answer on a feature test issue (pre-release.yml opens it): /ok opens the pull request from pre-release
+# to main, for the owner to check and merge; /fail records it. Only the GitHub names in the TESTERS variable count.
+# Nothing here runs code from the issue or the comment, and this workflow has no Cloudflare secret.
+name: tester
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: tester
+  cancel-in-progress: false
+
+jobs:
+  verdict:
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      contains(github.event.issue.labels.*.name, 'feature-test') &&
+      (startsWith(github.event.comment.body, '/ok') || startsWith(github.event.comment.body, '/fail'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tester's answer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHO: ${{ github.event.comment.user.login }}
+          COMMENT: ${{ github.event.comment.body }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          ISSUE: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          TESTERS: ${{ vars.TESTERS }}
+        run: bash .github/scripts/tester-verdict.sh

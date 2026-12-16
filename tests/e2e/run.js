@@ -82,7 +82,8 @@ async function seedCrew() {
 function chrome() {
   const p = spawn('google-chrome-stable', ['--headless=new', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     `--user-data-dir=${path.join(tmp, 'profile')}`, '--no-first-run', '--window-size=1920,1080', '--hide-scrollbars',
-    '--host-resolver-rules=MAP nfsu2.xyz 127.0.0.1', '--ignore-certificate-errors', 'about:blank'],
+    '--host-resolver-rules=MAP nfsu2.xyz 127.0.0.1', '--ignore-certificate-errors',
+    ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'],     // CI runners often allow no sandbox
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   procs.push(p);
   let id = 0, buf = '';

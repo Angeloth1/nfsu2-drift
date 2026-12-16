@@ -3,6 +3,7 @@
 remove a member.
 
   python3 tools/crew_admin.py set-password                set the admin name and password on the Cloudflare server
+  python3 tools/crew_admin.py set-password --env test     ... on the test server (nfsu2-crew-test, the pre-release branch)
   python3 tools/crew_admin.py set-password --print        ... or print it for crew_server.py (CREW_ADMIN_HASH)
   python3 tools/crew_admin.py SERVER                       the crews
   python3 tools/crew_admin.py SERVER CODE                  a crew's members: id, name, last seen, whether they hold the name
@@ -59,14 +60,16 @@ def key_hash(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def set_password(print_only):
+def set_password(print_only, env=''):
     stored = key_hash(ask_key(twice=True))
     if print_only:
         print(f"export CREW_ADMIN_HASH='{stored}'      # in the environment of crew_server.py")
         return
     cf = os.path.join(HERE, '..', 'server', 'cloudflare')
-    print('putting its hash on the Cloudflare server (npx wrangler secret put ADMIN_KEY_HASH) ...')
-    r = subprocess.run(['npx', 'wrangler', 'secret', 'put', 'ADMIN_KEY_HASH'], cwd=cf, input=stored, text=True)
+    where = f'the {env} server' if env else 'the Cloudflare server'
+    print(f'putting its hash on {where} (npx wrangler secret put ADMIN_KEY_HASH --env={env}) ...')
+    r = subprocess.run(['npx', 'wrangler', 'secret', 'put', 'ADMIN_KEY_HASH', f'--env={env}'], cwd=cf, input=stored,
+                       text=True)
     if r.returncode:
         sys.exit('wrangler failed: is it logged in (npx wrangler login)?')
     print('done: the admin page of the extension (Live log -> Admin) logs in with this name and password')
@@ -90,7 +93,9 @@ def main():
     if sys.argv[1:2] == ['set-password']:
         ap = argparse.ArgumentParser(prog='crew_admin.py set-password')
         ap.add_argument('--print', action='store_true', help='print the key for crew_server.py instead')
-        return set_password(ap.parse_args(sys.argv[2:]).print)
+        ap.add_argument('--env', default='', help='a wrangler environment: test for the test server')
+        a = ap.parse_args(sys.argv[2:])
+        return set_password(a.print, a.env)
 
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('server', help='e.g. https://nfsu2-crew.example.workers.dev')

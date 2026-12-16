@@ -1,0 +1,99 @@
+# main, after the owner merges the pull request from pre-release: if the version in manifest.json has no release
+# yet, the tests run again, the real server (nfsu2-crew) gets the new code and a short check, and the GitHub release
+# comes out with the zips and release-notes/<version>.md. See RELEASING.md.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  SERVER: https://nfsu2-crew.nfsu2drift.workers.dev
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        env:
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          ver=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$ver" >/dev/null; then
+            echo "::notice::v$ver is out already: nothing to deploy (a new release needs a new version)"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_TOKEN" != true ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN is not set: v$ver is neither deployed nor released (RELEASING.md)"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Wrangler, as package-lock.json pins it
+        working-directory: server/cloudflare
+        run: npm ci --no-audit --no-fund
+      - name: Safety checks
+        env:
+          PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
+        run: python3 tools/safety.py --release
+      - name: Tests
+        run: node tests/run.js && node tests/crew.js && node tests/worker.js
+      - name: Deploy to the real server
+        working-directory: server/cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --env=
+      - name: Check the real server
+        run: node tests/smoke.js "$SERVER"
+
+  release:
+    needs: [check, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build for the real server
+        run: python3 tools/build.py --crew-server "$SERVER"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.check.outputs.version }}
+        run: |
+          gh release create "v$VER" --target "$GITHUB_SHA" --title "$VER" --notes-file "release-notes/$VER.md" \
+            "dist/nfsu2-drift-reporter-$VER.zip" "dist/nfsu2-drift-reporter-$VER-firefox.zip" "dist/nfsu2-scoreboard.zip"
+          gh release delete "v$VER-test" --yes --cleanup-tag 2>/dev/null || true

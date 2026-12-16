@@ -47,6 +47,7 @@ Tests, τοπικά με το `wrangler dev`: `node tests/worker.js`.
 ```
 python3 tools/crew_admin.py set-password           # Cloudflare: ρωτάει όνομα και κωδικό, και κάνει wrangler secret put ADMIN_KEY_HASH
 python3 tools/crew_admin.py set-password --print   # Python: τυπώνει το CREW_ADMIN_HASH για το περιβάλλον του crew_server.py
+python3 tools/crew_admin.py set-password --env test   # ο test server (nfsu2-crew-test) του branch pre-release
 ```
 Ο κωδικός θέλει τουλάχιστον 10 χαρακτήρες. Για να τον αλλάξεις, ξανατρέχεις το `set-password`.
 
