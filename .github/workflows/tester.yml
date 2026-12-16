@@ -1,6 +1,8 @@
 # A tester's answer on a feature test issue (pre-release.yml opens it): /ok opens the pull request from pre-release
 # to main, for the owner to check and merge; /fail records it. Only the GitHub names in the TESTERS variable count.
 # Nothing here runs code from the issue or the comment, and this workflow has no Cloudflare secret.
+# The issue may be closed already: "Close with comment" closes it in the same click. An answer on an old issue is
+# turned down by tester-verdict.sh, which checks the issue's commit against the head of pre-release.
 name: tester
 
 on:
@@ -17,7 +19,6 @@ jobs:
   verdict:
     if: >-
       !github.event.issue.pull_request &&
-      github.event.issue.state == 'open' &&
       contains(github.event.issue.labels.*.name, 'feature-test') &&
       (startsWith(github.event.comment.body, '/ok') || startsWith(github.event.comment.body, '/fail'))
     runs-on: ubuntu-latest

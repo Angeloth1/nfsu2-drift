@@ -55,7 +55,9 @@ case "$CMD" in
     else
       gh pr comment "$PR" --body "Ο tester @$WHO ενέκρινε και το \`${SHA:0:7}\` (#$ISSUE)." >/dev/null
     fi
-    gh issue close "$ISSUE" --reason completed --comment "Εγκρίθηκε από @$WHO. Pull request: $PR" >/dev/null
+    # Comment, then close: gh issue close skips its --comment when the tester closed the issue already.
+    gh issue comment "$ISSUE" --body "Εγκρίθηκε από @$WHO. Pull request: $PR" >/dev/null
+    gh issue close "$ISSUE" --reason completed >/dev/null 2>&1 || true
     echo "pull request: $PR"
     ;;
   /fail)

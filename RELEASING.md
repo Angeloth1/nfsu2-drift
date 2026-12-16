@@ -22,7 +22,8 @@ push στο pre-release
    git switch pre-release && git merge main
    ```
 2. Ανέβασε την έκδοση στο `manifest.json` (π.χ. `0.6.1`). Γράψε στο `release-notes/0.6.1.md` τι άλλαξε και τι να
-   δοκιμάσει ο tester. Το ίδιο κείμενο μπαίνει στο issue του tester και στο release.
+   δοκιμάσει ο tester. Το ίδιο κείμενο μπαίνει στο issue του tester και στο release. Στο README, άλλαξε το «Τι νέο»
+   στη νέα έκδοση, με τα κύρια για τους παίκτες. Το badge της έκδοσης αλλάζει μόνο του.
 3. Κάνε `git push`. Στο GitHub, στην καρτέλα Actions → pre-release, βλέπεις κάθε βήμα.
 4. Ο tester στο GitHub (στο `TESTERS`, π.χ. εσύ) παίρνει ειδοποίηση από το issue. Τα links του test build είναι
    δημόσια: τα στέλνεις στους testers του παιχνιδιού, που δεν χρειάζονται GitHub. Το build μιλάει μόνο με τον test
