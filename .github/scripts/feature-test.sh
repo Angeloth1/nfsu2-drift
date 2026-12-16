@@ -30,13 +30,17 @@ BODY=$(mktemp)
   echo "## Έλεγχος της $VER από tester"
   echo
   [ -n "$MENTIONS" ] && { echo "$MENTIONS"; echo; }
-  echo "Οι έλεγχοι ασφαλείας και όλα τα τεστ πέρασαν, και η $VER τρέχει στον **test server**. Δοκίμασέ την στο παιχνίδι:"
+  echo "Οι έλεγχοι ασφαλείας και όλα τα τεστ πέρασαν, και η $VER τρέχει στον **test server**. Ώρα για δοκιμή στο παιχνίδι:"
   echo
-  echo "1. Κατέβασε: [Chrome / Edge]($DL/nfsu2-drift-reporter-$VER.zip) · [Firefox]($DL/nfsu2-drift-reporter-$VER-firefox.zip) · [widget]($DL/nfsu2-scoreboard.zip)"
-  echo "2. Απενεργοποίησε την κανονική έκδοση και φόρτωσε αυτή (Chrome/Edge: Load unpacked · Firefox: about:debugging)."
-  echo "   Μιλάει μόνο με τον test server: φτιάξε μια crew για το τεστ, μην βάλεις τον κωδικό της κανονικής."
-  echo "3. Δοκίμασε όσα γράφουν οι σημειώσεις παρακάτω, και ό,τι παίζεις συνήθως."
-  echo "4. Γράψε εδώ ένα σχόλιο που αρχίζει με:"
+  echo "1. Τα links του test build. Είναι δημόσια, οπότε στείλ' τα και στους testers του παιχνιδιού, που δεν χρειάζονται GitHub:"
+  echo "   [Chrome / Edge]($DL/nfsu2-drift-reporter-$VER.zip) · [Firefox]($DL/nfsu2-drift-reporter-$VER-firefox.zip) · [widget]($DL/nfsu2-scoreboard.zip)"
+  echo "2. Ο καθένας απενεργοποιεί την κανονική έκδοση και φορτώνει αυτή (Chrome/Edge: Load unpacked · Firefox: about:debugging)."
+  echo "   Στα Widgets του παιχνιδιού μπαίνει μόνο το zip του widget, όχι αρχεία της επέκτασης."
+  echo "   Μιλάει μόνο με τον test server: μια crew για το τεστ, όχι ο κωδικός της κανονικής."
+  echo "   Αν οι ρυθμίσεις γράφουν «Δικός σου server», σβήστε το πεδίο «Server της crew» και πατήστε Αποθήκευση."
+  echo "3. Δοκιμάζετε όσα γράφουν οι σημειώσεις παρακάτω, και ό,τι παίζετε συνήθως. Τα Live log των testers φτάνουν στον"
+  echo "   test server: τα βλέπεις στη σελίδα admin (Live log → Admin του server) με server \`$TEST_SERVER\`."
+  echo "4. Όταν τελειώσει ο έλεγχος, γράψε εδώ ένα σχόλιο που αρχίζει με:"
   echo "   - \`/ok\` αν όλα δουλεύουν: ανοίγει το pull request προς το main"
   echo "   - \`/fail\` και τι δεν δούλεψε: δεν ανοίγει τίποτα, η διόρθωση έρχεται με νέο έλεγχο"
   echo

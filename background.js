@@ -48,7 +48,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 
 async function settings() {
   const cfg = await chrome.storage.sync.get(DEFAULTS);
-  if (!cfg.crewServer) cfg.crewServer = CREW_SERVER;
+  // A saved address that is this version's own server, written differently ('…/'), counts as no address: it must
+  // not keep a build for another server (the test server, say) on this one.
+  if (!cfg.crewServer || Crew.sameServer(cfg.crewServer, CREW_SERVER)) cfg.crewServer = CREW_SERVER;
   return cfg;
 }
 // ---- Live log (the extension's log.html): what the extension saw and did, for testing in a real game ----
@@ -162,7 +164,7 @@ async function leaveOldCrew(code, server, who) {
   const { crewJoined } = await chrome.storage.local.get('crewJoined');
   if (!crewJoined) return;
   const was = crewJoined.who && Crew.identityOk(crewJoined.who) ? crewJoined.who : await randomIdentity();
-  if (crewJoined.code === code && crewJoined.server === server && was.id === who.id) return;
+  if (crewJoined.code === code && Crew.sameServer(crewJoined.server, server) && was.id === who.id) return;
   try {
     await Crew.leave(fetch, crewJoined.server, crewJoined.code, was);
     log(`Crew ${crewJoined.code}: βγήκες, η εγγραφή σου σβήστηκε από τον server`);

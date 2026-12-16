@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>NFSU2 drift: ρυθμίσεις</title>
+<script src="ext.js"></script>
 <style>
   :root { color-scheme: dark; }
   body { font: 15px/1.5 system-ui, sans-serif; background: #111; color: #eee; max-width: 660px; margin: 32px auto; padding: 0 16px 48px; }
@@ -19,6 +20,7 @@
   .row label { margin: 0; font-weight: 400; }
   small { color: #999; display: block; margin-top: 2px; }
   small#loginState.ok { color: #c8f088; }
+  small.warn { color: #f0c060; } small[hidden] { display: none; }
   details { margin-top: 12px; color: #bbb; }
   button { padding: 8px 16px; border: 0; border-radius: 6px; font: inherit; cursor: pointer;
     background: #c8f088; color: #111; font-weight: 700; }
@@ -26,9 +28,20 @@
   .actions { margin-top: 28px; display: flex; gap: 8px; }
   #msg { margin-top: 14px; color: #c8f088; min-height: 1.5em; }
   #msg.err { color: #ff7a7a; }
+  /* Not in the browser as the extension (e.g. added to the game as a widget): only the note (ext.js). */
+  .not-ext { display: none; }
+  html:not(.ext), html:not(.ext) body { background: transparent !important; }
+  html:not(.ext) .page { display: none !important; }
+  html:not(.ext) .not-ext { display: block; position: fixed; top: 12px; left: 12px; max-width: 460px; margin: 0;
+    padding: 10px 14px; border: 1px solid #a33; border-radius: 8px; background: rgba(17, 17, 17, .92); color: #eee;
+    font: 14px/1.45 system-ui, sans-serif; }
 </style>
 </head>
 <body>
+<div class="not-ext"><b>NFSU2 drift: αυτό δεν είναι widget.</b> Είναι σελίδα της επέκτασης και δουλεύει μόνο μέσα
+  στον browser. Βγάλ' το από τις Ρυθμίσεις → Widgets του παιχνιδιού. Η επέκταση μπαίνει στο chrome://extensions ή
+  edge://extensions (Load unpacked) · στα Widgets μπαίνει μόνο το nfsu2-scoreboard.zip.</div>
+<div class="page">
 <h1>NFSU2 drift</h1>
 <p class="hint">Η crew σου μέσα στο παιχνίδι, και τα αποτελέσματά σου στο Discord. · <a href="log.html" target="_blank" style="color:#c8f088">Live log</a></p>
 
@@ -60,6 +73,7 @@
   <label for="crewServer">Διεύθυνση</label>
   <input type="url" id="crewServer" placeholder="https://… (η διεύθυνση του server της crew)">
   <small>Ίδιος για όλη την crew. Στην αποθήκευση ο browser ζητάει άδεια για αυτή τη διεύθυνση.</small>
+  <small id="serverNote" class="warn" hidden></small>
 </details>
 
 <h2>Ο πίνακας της crew στο παιχνίδι</h2>
@@ -105,6 +119,7 @@
   <button id="test" class="ghost">Δοκιμαστικό μήνυμα στο Discord</button>
 </div>
 <div id="msg"></div>
+</div>
 <script src="config.js"></script>
 <script src="crew.js"></script>
 <script src="options.js"></script>

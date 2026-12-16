@@ -17,10 +17,15 @@ function extensionCopy() {
   const dir = path.join(tmp, 'ext');
   fs.mkdirSync(dir);
   for (const f of ['manifest.json', 'config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js',
-                   'format.js', 'sample.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html', 'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
-  // The settings a player would type in the options page, and access to the local crew server.
+                   'format.js', 'sample.js', 'ext.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html',
+                   'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+  // The settings a player would type in the options page, and access to the local crew server. That server is also
+  // the one this build has in it (tools/build.py --crew-server), and the saved address is the same one with a '/' at
+  // the end: it must count as the build's own server, not as one of the player's (a tester's test build went to the
+  // real server that way).
   const cfg = fs.readFileSync(path.join(dir, 'config.js'), 'utf8')
-    .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}'`);
+    .replace("CREW_SERVER: ''", `CREW_SERVER: 'http://127.0.0.1:${CREW_PORT}'`)
+    .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}/'`);
   fs.writeFileSync(path.join(dir, 'config.js'), cfg);
   const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   man.host_permissions.push('http://127.0.0.1/*');
@@ -37,6 +42,8 @@ function site(bg) {
   for (const f of ['style.css', 'main.js']) fs.copyFileSync(path.join(ROOT, 'widget', f), path.join(dir, 'widget', f));
   fs.copyFileSync(path.join(ROOT, 'core.js'), path.join(dir, 'widget', 'core.js'));
   if (bg) fs.copyFileSync(bg, path.join(dir, 'bg.png'));
+  // The extension's pages as a player might add them to the game as widgets: a single .html each, no scripts.
+  for (const f of ['options.html', 'log.html', 'admin.html']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, 'as-widget-' + f));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(tmp, 'key.pem'),
     '-out', path.join(tmp, 'cert.pem'), '-days', '1', '-subj', '/CN=nfsu2.xyz', '-addext', 'subjectAltName=DNS:nfsu2.xyz'],
     { stdio: 'ignore' });
@@ -116,25 +123,34 @@ function chrome() {
     console.log('extension loaded:', id);
     const { targetId } = await cdp('Target.createTarget', { url: `https://nfsu2.xyz:${WEB_PORT}/game.html` });
     const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
-    await sleep(20000);    // the race runs, the extension ticks every 3 s
-    const shot = await cdp('Page.captureScreenshot', { format: 'png' }, sessionId);
-    fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
-    console.log('screenshot:', out);
+    await sleep(16000);    // the race runs (its last score comes at 15 s), the extension ticks every 3 s
 
     // The crew board inside the widget frame. A sandboxed frame runs in its own process (its own CDP target).
     await cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
-    await sleep(500);
-    const { targetInfos } = await cdp('Target.getTargets');
-    const wt = targetInfos.find((t) => t.type === 'iframe' && /widget-frame\.html$/.test(t.url));
-    assert.ok(wt, 'the widget frame is there: ' + targetInfos.map((t) => t.type + ' ' + t.url).join(', '));
+    let wt = null, targets = [];
+    for (let i = 0; i < 40 && !wt; i++) {
+      await sleep(500);
+      targets = (await cdp('Target.getTargets')).targetInfos;
+      wt = targets.find((t) => t.type === 'iframe' && /widget-frame\.html$/.test(t.url));
+    }
+    assert.ok(wt, 'the widget frame is there: ' + targets.map((t) => t.type + ' ' + t.url).join(', '));
     const ws = await cdp('Target.attachToTarget', { targetId: wt.targetId, flatten: true });
     const { executionContextId } = await cdp('Page.createIsolatedWorld',
       { frameId: wt.targetId, worldName: 'e2e' }, ws.sessionId);
-    const crewText = (await cdp('Runtime.evaluate', { contextId: executionContextId, returnByValue: true,
-      expression: "(() => { const c = document.getElementById('crew'); return c.classList.contains('hidden') ? 'HIDDEN' : c.innerText; })()" },
-      ws.sessionId)).result.value;
+    // A slower computer (a CI runner) is further behind: wait for the whole race, up to a minute more.
+    const alexDone = /Alex[\s\S]*City Lights 2\/3[\s\S]*215,778/;
+    let crewText = '';
+    for (let i = 0; i < 60 && !alexDone.test(crewText); i++) {
+      if (i) await sleep(1000);
+      crewText = (await cdp('Runtime.evaluate', { contextId: executionContextId, returnByValue: true,
+        expression: "(() => { const c = document.getElementById('crew'); return c.classList.contains('hidden') ? 'HIDDEN' : c.innerText; })()" },
+        ws.sessionId)).result.value;
+    }
+    const shot = await cdp('Page.captureScreenshot', { format: 'png' }, sessionId);
+    fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
+    console.log('screenshot:', out);
     console.log('--- crew board in the widget ---\n' + crewText);
-    assert.match(crewText, /Alex[\s\S]*City Lights 2\/3[\s\S]*215,778/);
+    assert.match(crewText, alexDone);
     assert.match(crewText, /Dimitris[\s\S]*ίδιος αγώνας/);
     assert.doesNotMatch(crewText, /412,550/, 'Dimitris\'s score is hidden in the same race');
     assert.doesNotMatch(crewText, /7K2Q/, 'the crew code does not go to the widget');
@@ -148,17 +164,37 @@ function chrome() {
     const status = await read("document.getElementById('status').innerText");
     const logText = await read("document.getElementById('log').innerText");
     console.log('--- log page status ---\n' + status + '\n--- log ---\n' + logText);
+    assert.deepStrictEqual(await read("[getComputedStyle(document.querySelector('.not-ext')).display, getComputedStyle(document.querySelector('.page')).display]"),
+      ['none', 'block'], 'in the extension the page shows, not the note');
     assert.match(status, /συνδεδεμένο/);
     assert.match(logText, /Το παιχνίδι απάντησε/);
     assert.match(logText, /Αγώνας ξεκίνησε: drift «City Lights»/);
     assert.match(logText, /drift \+58,151/);
     assert.match(logText, /Crew online: .*Alex/);
+    assert.ok(logText.includes(`συνδέθηκε στο http://127.0.0.1:${CREW_PORT}, `), 'the build\'s own server, not a saved "…/"');
     assert.match(logText, /Το widget δείχνει τον πίνακα της crew/);
     await read("document.getElementById('recBtn').click()");
     await sleep(8000);
     const recInfo = await read("document.getElementById('recInfo').textContent");
     assert.match(recInfo, /^γράφει · καταγραφή: \d\d:\d\d \([\d,]+ frames\)$/, 'the recording has frames: ' + recInfo);
     console.log('ok   the recording runs:', recInfo);
+
+    // An extension page added to the game as a widget: only a short note on a transparent background, so the game
+    // is not covered (a tester saw the whole options page over the game and thought it froze).
+    for (const f of ['options.html', 'log.html', 'admin.html']) {
+      const t = await cdp('Target.createTarget', { url: `https://nfsu2.xyz:${WEB_PORT}/as-widget-${f}` });
+      const s = await cdp('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+      await sleep(800);
+      const v = (await cdp('Runtime.evaluate', { returnByValue: true, expression: `(() => {
+        const n = document.querySelector('.not-ext'), p = document.querySelector('.page'), r = n.getBoundingClientRect();
+        return [getComputedStyle(n).display, getComputedStyle(p).display, getComputedStyle(document.body).backgroundColor,
+                getComputedStyle(document.documentElement).backgroundColor, r.width * r.height < innerWidth * innerHeight / 8, n.innerText];
+      })()` }, s.sessionId)).result.value;
+      assert.deepStrictEqual(v.slice(0, 5), ['block', 'none', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', true], f + ': ' + JSON.stringify(v));
+      assert.match(v[5], /δεν είναι widget/);
+      await cdp('Target.closeTarget', { targetId: t.targetId });
+    }
+    console.log('ok   an extension page added to the game as a widget shows only a short note, the game stays visible');
 
     const crew = await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/members.json`)).json();
     const me = Object.values(crew).find((m) => m.name === 'Alex');
@@ -183,6 +219,12 @@ function chrome() {
       saved = await inOptions("document.getElementById('msg').textContent + ' ' + document.getElementById('msg').className");
     }
     assert.match(saved, /Αποθηκεύτηκε/, saved);
+    assert.strictEqual(await inOptions("chrome.storage.sync.get('crewServer').then((c) => c.crewServer)"), '',
+      'the build\'s own server is saved as no address');
+    assert.strictEqual(await inOptions("document.getElementById('serverNote').hidden"), true);
+    assert.match(await inOptions("const f = document.getElementById('crewServer'); f.value = 'https://elsewhere.example';"
+      + " f.dispatchEvent(new Event('input')); document.getElementById('serverNote').hidden ? '' : document.getElementById('serverNote').textContent"),
+      /Δικός σου server.*127\.0\.0\.1/, 'another server is shown as the player\'s own');
     assert.match(await inOptions("document.getElementById('loginState').textContent"), /κατοχυρωμένο με κωδικό/);
     const login = await require(path.join(ROOT, 'crew.js')).deriveLogin('Alex', 'hunter22');
     let after = {};
@@ -199,7 +241,7 @@ function chrome() {
     // its corner, kept where it was left, and its clicks do not reach the game.
     await cdp('Runtime.evaluate', { expression: "document.querySelector('#widget-layer iframe').remove();"
       + " window.e2eClicks = 0; window.addEventListener('mousedown', () => window.e2eClicks++);" }, sessionId);
-    await sleep(16000);                     // the widget's last ack runs out, and a crew tick draws the board
+    await sleep(10000);                     // the widget's last ack runs out, and a crew tick draws the board
     const findBox = async (cls) => {
       const { root } = await cdp('DOM.getDocument', { depth: -1, pierce: true }, sessionId);
       const walk = (n) => {
@@ -211,8 +253,9 @@ function chrome() {
       };
       const node = walk(root);
       if (!node) return null;
+      const a = node.attributes, shown = !/\bhidden\b/.test(a[a.indexOf('class') + 1]);
       const q = (await cdp('DOM.getBoxModel', { backendNodeId: node.backendNodeId }, sessionId)).model.border;
-      return { x: q[0], y: q[1], w: q[2] - q[0], h: q[5] - q[1] };
+      return { x: q[0], y: q[1], w: q[2] - q[0], h: q[5] - q[1], shown };
     };
     const mouse = async (from, to) => {
       const ev = (type, x, y) => cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1,
@@ -222,8 +265,12 @@ function chrome() {
       await ev('mouseReleased', to.x, to.y);
       await sleep(500);
     };
-    const b0 = await findBox('board');
-    assert.ok(b0 && b0.w > 300 && b0.x > 1500, 'the board is at the top right: ' + JSON.stringify(b0));
+    let b0 = null;
+    for (let i = 0; i < 30 && !(b0 && b0.shown && b0.w > 300); i++) {    // a slower computer: up to 30 s more
+      if (i) await sleep(1000);
+      b0 = await findBox('board').catch(() => null);
+    }
+    assert.ok(b0 && b0.shown && b0.w > 300 && b0.x > 1500, 'the board is at the top right: ' + JSON.stringify(b0));
     await mouse({ x: b0.x + 40, y: b0.y + 20 }, { x: b0.x + 40 - 900, y: b0.y + 20 + 250 });
     const b1 = await findBox('board');
     assert.ok(Math.abs(b1.x - (b0.x - 900)) < 2 && Math.abs(b1.y - (b0.y + 250)) < 2, 'dragged: ' + JSON.stringify([b0, b1]));

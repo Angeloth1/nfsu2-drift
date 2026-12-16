@@ -22,6 +22,9 @@ Underground 2 που παίζεται στον browser. Βλέπεις τους 
 - `nfsu2-drift-reporter-<έκδοση>-firefox.zip`: η επέκταση για **Firefox**
 - `nfsu2-scoreboard.zip`: το widget
 
+Η επέκταση μπαίνει στον browser, το widget στο παιχνίδι. Τα αρχεία της επέκτασης (`options.html`, `log.html` κ.λπ.)
+δεν είναι widgets: αν μπουν στα Widgets του παιχνιδιού, δείχνουν μόνο ένα μήνυμα να τα βγάλεις.
+
 ### 2. Η επέκταση (Chrome ή Edge σε υπολογιστή)
 
 Δεν είναι στο Chrome Web Store ούτε στο Edge Add-ons, οπότε μπαίνει με το χέρι:
@@ -58,7 +61,8 @@ Underground 2 που παίζεται στον browser. Βλέπεις τους 
 
 ### 3. Το widget (προαιρετικό)
 
-Στο nfsu2.xyz: **Mods → Widgets → Add widget** και διάλεξε το `nfsu2-scoreboard.zip`. Μέσα στο παιχνίδι το ίδιο
+Στο nfsu2.xyz: **Mods → Widgets → Add widget** και διάλεξε το `nfsu2-scoreboard.zip`, ολόκληρο, χωρίς unzip.
+Μόνο αυτό μπαίνει στα Widgets. Μέσα στο παιχνίδι το ίδιο
 μενού είναι στο **F9 → Settings → Widgets**. Με την επέκταση ανοιχτή, τον πίνακα της crew τον δείχνει το widget,
 και η θέση του αλλάζει από τις ρυθμίσεις του widget.
 

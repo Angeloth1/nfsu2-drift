@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>NFSU2 drift: admin</title>
+<script src="ext.js"></script>
 <style>
   :root { color-scheme: dark; }
   body { font: 14px/1.45 system-ui, sans-serif; background: #111; color: #eee; max-width: 1000px; margin: 24px auto; padding: 0 16px 48px; }
@@ -27,9 +28,20 @@
     border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; max-height: 60vh; overflow: auto; }
   #lines .t { color: #777; }
   #lines .err { color: #ff7a7a; }
+  /* Not in the browser as the extension (e.g. added to the game as a widget): only the note (ext.js). */
+  .not-ext { display: none; }
+  html:not(.ext), html:not(.ext) body { background: transparent !important; }
+  html:not(.ext) .page { display: none !important; }
+  html:not(.ext) .not-ext { display: block; position: fixed; top: 12px; left: 12px; max-width: 460px; margin: 0;
+    padding: 10px 14px; border: 1px solid #a33; border-radius: 8px; background: rgba(17, 17, 17, .92); color: #eee;
+    font: 14px/1.45 system-ui, sans-serif; }
 </style>
 </head>
 <body>
+<div class="not-ext"><b>NFSU2 drift: αυτό δεν είναι widget.</b> Είναι σελίδα της επέκτασης και δουλεύει μόνο μέσα
+  στον browser. Βγάλ' το από τις Ρυθμίσεις → Widgets του παιχνιδιού. Η επέκταση μπαίνει στο chrome://extensions ή
+  edge://extensions (Load unpacked) · στα Widgets μπαίνει μόνο το nfsu2-scoreboard.zip.</div>
+<div class="page">
 <h1>Admin του server της crew</h1>
 <p class="hint">Για όποιον τρέχει τον server: οι crews, τα μέλη τους και τα Live logs που στέλνουν οι επεκτάσεις.
   Το όνομα και ο κωδικός admin ορίζονται με <code>tools/crew_admin.py set-password</code>. Ο κωδικός δεν φεύγει από
@@ -60,6 +72,7 @@
     <h2 id="linesTitle" hidden></h2>
     <div id="lines" hidden></div>
   </div>
+</div>
 </div>
 <script src="config.js"></script>
 <script src="crew.js"></script>
