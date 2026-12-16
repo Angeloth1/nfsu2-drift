@@ -2,10 +2,11 @@ const { DEFAULTS, CREW_SERVER } = globalThis.NFSU2Config;
 const Crew = globalThis.NFSU2Crew;
 const $ = (id) => document.getElementById(id);
 // Whether another player of the crew already has this name (one name per crew, first come first served).
-async function nameHolder(server, code, name) {
+async function nameHolder(server, code, name, login) {
   try {
-    const who = await chrome.runtime.sendMessage({ type: 'nfsu2-identity' });
-    return Crew.nameHolder(await Crew.pull(fetch, server, code), name, who && who.id);
+    const mine = await chrome.runtime.sendMessage({ type: 'nfsu2-identity', name });
+    const ids = ((mine && mine.ids) || []).concat(login ? [login.id] : []);
+    return Crew.nameHolder(await Crew.pull(fetch, server, code), name, ids);
   } catch (_) {
     return null;      // the server does not answer now: the Live log will say so
   }
@@ -21,7 +22,19 @@ chrome.storage.sync.get(DEFAULTS).then((cfg) => {
   }
   $('welcome').hidden = !!cfg.name;
   $('serverBox').open = !cfg.crewServer;
+  showLogin(cfg.name);
 });
+
+// Whether this name has a login (a password) on this computer.
+async function showLogin(name) {
+  const { crewLogin } = await chrome.storage.sync.get('crewLogin');
+  const on = !!(name && crewLogin && crewLogin.key === Crew.nameKey(name));
+  $('loginState').textContent = on
+    ? `✓ Το «${name}» είναι κατοχυρωμένο με κωδικό σε αυτόν τον υπολογιστή. Γράψε νέο κωδικό μόνο για να τον αλλάξεις.`
+    : 'Χωρίς κωδικό: αν αφαιρέσεις την επέκταση, το όνομα μένει πιασμένο από την παλιά εγκατάσταση.';
+  $('loginState').className = on ? 'ok' : '';
+}
+$('name').addEventListener('input', () => showLogin($('name').value.trim()));
 
 function read() {
   const cfg = {};
@@ -75,12 +88,20 @@ $('save').addEventListener('click', async () => {
     const ok = await chrome.permissions.request({ origins: [origin + '/*'] });
     if (!ok) { say('Χωρίς την άδεια ο Chrome δεν αφήνει την επέκταση να μιλήσει με τον server της crew.', true); return; }
   }
+  const password = $('crewPassword').value;
+  let login = null;
+  if (password) {
+    if (password.length < Crew.LOGIN_MIN) { say(`Ο κωδικός θέλει τουλάχιστον ${Crew.LOGIN_MIN} χαρακτήρες.`, true); return; }
+    say('Ετοιμάζω τον κωδικό…');
+    login = await Crew.deriveLogin(cfg.name, password);
+  }
   if (cfg.crewCode && (cfg.crewServer || CREW_SERVER)) {
     say('Ελέγχω το όνομα στην crew…');
-    const holder = await nameHolder(cfg.crewServer || CREW_SERVER, cfg.crewCode, cfg.name);
+    const holder = await nameHolder(cfg.crewServer || CREW_SERVER, cfg.crewCode, cfg.name, login);
     if (holder) {
       say(`Το όνομα «${cfg.name}» το έχει ήδη ο «${holder.name}» στην crew ${cfg.crewCode}: κάθε όνομα μία φορά. `
-        + 'Γράψε το δικό σου όνομα στο παιχνίδι.', true);
+        + (password ? 'Ο κωδικός δεν ταιριάζει με αυτή την εγγραφή. Αν είναι δική σου χωρίς κωδικό, ζήτα από τον admin να την ελευθερώσει.'
+          : 'Αν το έχεις κατοχυρώσει με κωδικό, γράψε τον κωδικό σου για login.'), true);
       return;
     }
   }
@@ -91,7 +112,9 @@ $('save').addEventListener('click', async () => {
   }
   if (cfg.userId && !/^\d{15,22}$/.test(cfg.userId)) { say('Το Discord ID είναι μόνο ψηφία.', true); return; }
   cfg.crewScale = Math.min(160, Math.max(60, cfg.crewScale || 100));
-  await chrome.storage.sync.set(cfg);
+  await chrome.storage.sync.set(login ? { ...cfg, crewLogin: login } : cfg);
+  $('crewPassword').value = '';
+  showLogin(cfg.name);
   await chrome.runtime.sendMessage({ type: 'nfsu2-saved' }).catch(() => {});
   $('welcome').hidden = true;
   say(cfg.crewCode && (cfg.crewServer || CREW_SERVER)

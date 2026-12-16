@@ -163,6 +163,33 @@ function chrome() {
     assert.strictEqual(me.now.name, 'City Lights');
     assert.strictEqual(me.now.score, 215778);
     console.log('ok   the extension pushed: race City Lights, score', me.now.score);
+
+    // A login: a password for the name in the options page moves this player's entry from the random identity to
+    // the one made from the name and the password, and the old entry leaves the crew.
+    const before = Object.keys(crew).find((k) => crew[k].name === 'Alex');
+    const opt = await cdp('Target.createTarget', { url: `chrome-extension://${id}/options.html` });
+    const os2 = await cdp('Target.attachToTarget', { targetId: opt.targetId, flatten: true });
+    await sleep(1500);
+    const inOptions = async (expr) => (await cdp('Runtime.evaluate', { expression: expr, returnByValue: true,
+      awaitPromise: true, userGesture: true }, os2.sessionId)).result.value;
+    await inOptions("document.getElementById('crewPassword').value = 'hunter22'; document.getElementById('save').click()");
+    let saved = '';
+    for (let i = 0; i < 40 && !/Αποθηκεύτηκε|err/.test(saved); i++) {
+      await sleep(250);
+      saved = await inOptions("document.getElementById('msg').textContent + ' ' + document.getElementById('msg').className");
+    }
+    assert.match(saved, /Αποθηκεύτηκε/, saved);
+    assert.match(await inOptions("document.getElementById('loginState').textContent"), /κατοχυρωμένο με κωδικό/);
+    const login = await require(path.join(ROOT, 'crew.js')).deriveLogin('Alex', 'hunter22');
+    let after = {};
+    for (let i = 0; i < 30 && !(after[login.id] && !after[before]); i++) {
+      await sleep(1000);
+      after = (await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/members.json`)).json()) || {};
+    }
+    assert.ok(after[login.id], 'the entry is now the login\'s');
+    assert.ok(!after[before], 'the random entry left the crew');
+    assert.strictEqual(after[login.id].now.score, 215778);
+    console.log('ok   a password for the name moves the entry to the login, and the old entry leaves');
   } catch (e) {
     console.log('FAIL', e.stack);
     process.exitCode = 1;

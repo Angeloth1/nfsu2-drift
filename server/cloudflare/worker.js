@@ -6,6 +6,7 @@
 //   GET    /crews/{code}/members.json          -> the crew's members, each with "age" (ms) and "claimed"
 //   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
 //   DELETE /crews/{code}/members/{id}.json     -> leave the crew; header X-Crew-Secret
+//                                                 (or X-Admin-Key: whoever runs the server removes any member)
 //
 // Security model: see ../README.md. The crew code lets someone read and join a crew; an entry can be changed only
 // with the secret that first wrote it (the server keeps its SHA-256); one name per crew, first come first served;
@@ -26,6 +27,7 @@ const MAX_MEMBERS = 16;          // per crew
 const MAX_BEST = 20;             // tracks per member per evening
 const NEW_CREWS_PER_HOUR = 10;   // per address
 const NEW_ENTRIES_PER_HOUR = 30; // per address: members added to any crew
+const WRONG_SECRETS_PER_HOUR = 10; // per address and member: then that address is locked out of that member for the hour
 const KEEP_DAYS = 30;
 const NAME_HOLD_DAYS = 7;        // a name stays its first holder's until they leave or go this long without playing
 const SAVE_MS = 10 * 60 * 1000;  // live state (what a member is doing now) is saved at least this often
@@ -95,6 +97,7 @@ export class CrewRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.holdMs = (parseFloat(env.NAME_HOLD_DAYS) || NAME_HOLD_DAYS) * DAY_MS;
+    this.wrongs = new Map();         // `${address}|${id}` -> times of wrong secrets (a login guessed at, say)
     this.ready = ctx.blockConcurrencyWhile(async () => {
       this.members = (await ctx.storage.get('members')) || {};
       this.owners = (await ctx.storage.get('owners')) || {};
@@ -145,6 +148,18 @@ export class CrewRoom extends DurableObject {
     return this.listing(at);
   }
 
+  locked(addr, id) {
+    const key = `${addr}|${id}`, at = Date.now();
+    const list = (this.wrongs.get(key) || []).filter((t) => at - t < 3600 * 1000);
+    if (list.length) this.wrongs.set(key, list); else this.wrongs.delete(key);
+    return list.length >= WRONG_SECRETS_PER_HOUR;
+  }
+  wrong(addr, id) {
+    if (this.wrongs.size > 10000) this.wrongs.clear();
+    const key = `${addr}|${id}`;
+    this.wrongs.set(key, (this.wrongs.get(key) || []).concat(Date.now()));
+  }
+
   // Whether this member may be stored as it is now: { refused: [status, body] } or { gone, newCrew, newEntry }.
   check(id, member, hash, at) {
     this.prune(at);
@@ -166,8 +181,12 @@ export class CrewRoom extends DurableObject {
   // Returns [status, body].
   async put(id, member, hash, addr) {
     await this.ready;
+    if (this.locked(addr, id)) return [429, { error: 'too many wrong secrets for this member, try again in an hour' }];
     let v = this.check(id, member, hash, Date.now());
-    if (v.refused) return v.refused;
+    if (v.refused) {
+      if (v.refused[0] === 403) this.wrong(addr, id);
+      return v.refused;
+    }
     if (v.newCrew || v.newEntry) {
       const gate = this.env.GATES.get(this.env.GATES.idFromName(addr || 'unknown'));
       if (v.newCrew && !(await gate.allow('crew', NEW_CREWS_PER_HOUR))) {
@@ -190,10 +209,23 @@ export class CrewRoom extends DurableObject {
     return [200, { ok: true, members: this.listing(at) }];
   }
 
-  async remove(id, hash) {
+  async adminRemove(id) {
     await this.ready;
+    if (!(id in this.members)) return [404, { error: 'no such member' }];
+    delete this.members[id];
+    delete this.owners[id];
+    await this.save(true, Date.now());
+    return [200, { ok: true }];
+  }
+
+  async remove(id, hash, addr) {
+    await this.ready;
+    if (this.locked(addr, id)) return [429, { error: 'too many wrong secrets for this member, try again in an hour' }];
     if (!(id in this.members)) return [200, { ok: true }];
-    if (!this.owners[id] || !sameHash(this.owners[id], hash)) return [403, { error: 'this entry belongs to someone else' }];
+    if (!this.owners[id] || !sameHash(this.owners[id], hash)) {
+      this.wrong(addr, id);
+      return [403, { error: 'this entry belongs to someone else' }];
+    }
     delete this.members[id];
     delete this.owners[id];
     await this.save(true, Date.now());
@@ -223,7 +255,7 @@ export class Gate extends DurableObject {
 const HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Crew-Secret',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Crew-Secret, X-Admin-Key',
   'Access-Control-Max-Age': '600',
 };
 function reply(status, body) {
@@ -267,12 +299,21 @@ export default {
 
     const m = MEMBER_RE.exec(path);
     if (!m) return reply(404, { error: 'not found' });
+    // The admin key (a Worker secret, `wrangler secret put ADMIN_KEY`) removes any member: a name held by an install
+    // that was removed, or someone who should not be in a crew. Without the secret set, nobody can.
+    const adminKey = request.headers.get('X-Admin-Key');
+    if (adminKey !== null && request.method === 'DELETE') {
+      const ok = !!env.ADMIN_KEY && env.ADMIN_KEY.length >= 32 && sameHash(await sha256(adminKey), await sha256(env.ADMIN_KEY));
+      if (!ok) return reply(403, { error: 'wrong admin key' });
+      const [status, body] = await room(m[1]).adminRemove(m[2]);
+      return reply(status, body);
+    }
     const secret = request.headers.get('X-Crew-Secret') || '';
     if (!SECRET_RE.test(secret)) return reply(401, { error: 'needs X-Crew-Secret' });
     const hash = await sha256(secret);
     const [, code, id] = m;
     if (request.method === 'DELETE') {
-      const [status, body] = await room(code).remove(id, hash);
+      const [status, body] = await room(code).remove(id, hash, addr);
       return reply(status, body);
     }
 

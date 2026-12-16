@@ -10,6 +10,7 @@ const { spawn } = require('child_process');
 const C = require('../crew.js');
 
 const DIR = path.join(__dirname, '..', 'server', 'cloudflare');
+const ADMIN = 'test-admin-key-0123456789abcdef0123456789';
 const PORT = 8789;
 const base = `http://127.0.0.1:${PORT}`;
 let passed = 0;
@@ -19,7 +20,7 @@ async function test(name, fn) {
 
 function start(persist) {
   const args = ['wrangler', 'dev', '--local', '--ip', '127.0.0.1', '--port', String(PORT), '--persist-to', persist,
-    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--show-interactive-dev-session=false'];
+    '--var', 'NAME_HOLD_DAYS:0.00002', '--var', 'BURST:100000', '--var', `ADMIN_KEY:${ADMIN}`, '--show-interactive-dev-session=false'];
   const proc = spawn('npx', args, { cwd: DIR, detached: true,
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' } });
   let out = '';
@@ -125,6 +126,29 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
       await C.push(fetch, base, 'HOLD-0001', EVE, member('alex'));
       assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, 'HOLD-0001')), [EVE.id]);
       await assert.rejects(C.push(fetch, base, 'HOLD-0001', ALEX, member('Alex')), (e) => e.nameTaken);
+    });
+    await test('worker: a login gets its entry back after a reinstall; wrong secrets lock an address out', async () => {
+      const c4 = 'LOGN-0001';
+      const first = await C.deriveLogin('Nikolas', 'hunter22');
+      await C.push(fetch, base, c4, first, member('Nikolas', { roam: 7 }));
+      const again = await C.deriveLogin('nikolas', 'hunter22');
+      const got = await C.push(fetch, base, c4, again, member('Nikolas'));
+      assert.deepStrictEqual(Object.keys(got), [first.id]);
+      const u = `${base}/crews/${c4}/members/${first.id}.json`;
+      const body = JSON.stringify(member('Nikolas'));
+      for (let i = 0; i < 10; i++) assert.strictEqual((await put(u, body, C.newIdentity().secret)).status, 403);
+      assert.strictEqual((await put(u, body, first.secret)).status, 429, 'locked out, even with the right secret');
+      assert.strictEqual((await del(u, first.secret)).status, 429);
+    });
+    await test('worker: the admin key removes any member', async () => {
+      const c3 = 'ADMN-0001', LOST = C.newIdentity();
+      await C.push(fetch, base, c3, LOST, member('Nikolas'));
+      await assert.rejects(C.push(fetch, base, c3, DIMI, member('nikolas')), (e) => e.nameTaken);
+      const u = `${base}/crews/${c3}/members/${LOST.id}.json`;
+      assert.strictEqual((await fetch(u, { method: 'DELETE', headers: { 'X-Admin-Key': 'x'.repeat(40) } })).status, 403);
+      assert.strictEqual((await fetch(u, { method: 'DELETE', headers: { 'X-Admin-Key': ADMIN } })).status, 200);
+      await C.push(fetch, base, c3, DIMI, member('nikolas'));
+      assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, c3)), [DIMI.id]);
     });
     await test('worker: a crew holds 16 members; one address adds at most 30 members an hour', async () => {
       const team = Array.from({ length: 17 }, () => C.newIdentity());

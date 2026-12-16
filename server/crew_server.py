@@ -12,6 +12,8 @@ else 8787. The crews are kept in --file (default crews.json beside this script, 
                                                 and "claimed": whether it holds its name)
   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
   DELETE /crews/{code}/members/{id}.json     -> leave the crew; header X-Crew-Secret
+                                                (or X-Admin-Key, the key in the CREW_ADMIN_KEY environment variable:
+                                                whoever runs the server removes any member)
 
 Security model:
 - The crew code (8 random characters) is what lets someone read a crew. There is no listing of crews.
@@ -45,6 +47,7 @@ MAX_MEMBERS = 16             # per crew
 MAX_BEST = 20                # tracks per member per evening
 NEW_CREWS_PER_HOUR = 10      # per address
 NEW_ENTRIES_PER_HOUR = 30    # per address: members added to any crew
+WRONG_SECRETS_PER_HOUR = 10  # per address and entry: then that address is locked out of that entry for the hour
 KEEP_DAYS = 30
 NAME_HOLD_DAYS = 7           # a name stays its first holder's until they leave or go this long without playing
 FLUSH_S = 5
@@ -211,6 +214,13 @@ class Store:
             self.dirty = True
         return None
 
+    def admin_delete(self, code, key):
+        with self.lock:
+            if key not in self.crews.get(code, {}):
+                return 404, 'no such member'
+            self._drop(code, key)
+        return None
+
     def delete(self, code, key, secret):
         h = secret_hash(secret)
         with self.lock:
@@ -266,6 +276,19 @@ class Limiter:
             self.buckets[addr] = (tokens - 1 if ok else tokens, t)
             return ok
 
+    def locked(self, addr, entry):
+        """Whether this address gave too many wrong secrets for this entry in the last hour."""
+        t = time.monotonic()
+        with self.lock:
+            q = self.made.get((addr, 'wrong', entry))
+            while q and t - q[0] > 3600:
+                q.popleft()
+            return bool(q) and len(q) >= WRONG_SECRETS_PER_HOUR
+
+    def wrong(self, addr, entry):
+        with self.lock:
+            self.made.setdefault((addr, 'wrong', entry), deque()).append(time.monotonic())
+
     def made_new(self, addr, what, per_hour):
         t = time.monotonic()
         with self.lock:
@@ -293,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
     def cors(self):
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, PUT, DELETE, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Crew-Secret')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Crew-Secret, X-Admin-Key')
         self.send_header('Access-Control-Max-Age', '600')
 
     def reply(self, status, obj):
@@ -357,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
         if not target:
             return
         code, key, secret = target
+        if self.limiter.locked(self.addr(), (code, key)):
+            return self.reply(429, {'error': 'too many wrong secrets for this member, try again in an hour'})
         length = self.headers.get('Content-Length')
         if not length or not length.isdigit():
             return self.reply(411, {'error': 'needs Content-Length'})
@@ -378,17 +403,35 @@ class Handler(BaseHTTPRequestHandler):
             return None
         refused = self.store.put(code, key, member, secret, gate)
         if refused:
+            if refused[0] == 403:
+                self.limiter.wrong(addr, (code, key))
             return self.reply(refused[0], {'error': refused[1]})
         self.reply(200, {'ok': True, 'members': self.store.members(code, now_ms())})   # saves the client a GET
 
     def do_DELETE(self):
         if self.limited():
             return
+        admin = self.headers.get('X-Admin-Key')
+        if admin is not None:
+            m = re.fullmatch(rf'/crews/({CODE})/members/({KEY})\.json', self.path)
+            if not m:
+                return self.reply(404, {'error': 'not found'})
+            key = os.environ.get('CREW_ADMIN_KEY', '')
+            if len(key) < 32 or not hmac.compare_digest(secret_hash(admin), secret_hash(key)):
+                return self.reply(403, {'error': 'wrong admin key'})
+            refused = self.store.admin_delete(m.group(1), m.group(2))
+            if refused:
+                return self.reply(refused[0], {'error': refused[1]})
+            return self.reply(200, {'ok': True})
         target = self.member_path()
         if not target:
             return
+        if self.limiter.locked(self.addr(), target[:2]):
+            return self.reply(429, {'error': 'too many wrong secrets for this member, try again in an hour'})
         refused = self.store.delete(*target)
         if refused:
+            if refused[0] == 403:
+                self.limiter.wrong(self.addr(), target[:2])
             return self.reply(refused[0], {'error': refused[1]})
         self.reply(200, {'ok': True})
 

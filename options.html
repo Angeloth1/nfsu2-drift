@@ -18,6 +18,7 @@
   .row { display: flex; gap: 10px; align-items: center; margin: 10px 0; }
   .row label { margin: 0; font-weight: 400; }
   small { color: #999; display: block; margin-top: 2px; }
+  small#loginState.ok { color: #c8f088; }
   details { margin-top: 12px; color: #bbb; }
   button { padding: 8px 16px; border: 0; border-radius: 6px; font: inherit; cursor: pointer;
     background: #c8f088; color: #111; font-weight: 700; }
@@ -38,6 +39,13 @@
 
 <label for="name">Όνομα στο παιχνίδι</label>
 <input type="text" id="name" maxlength="24" placeholder="όπως στο Online → Your name">
+
+<label for="crewPassword">Κωδικός για το όνομά σου <span style="color:#999">(προαιρετικό)</span></label>
+<input type="password" id="crewPassword" maxlength="128" autocomplete="new-password" placeholder="τουλάχιστον 6 χαρακτήρες">
+<small>Κατοχυρώνει το όνομα. Σε άλλον υπολογιστή, ή αν ξαναβάλεις την επέκταση, γράφεις το ίδιο όνομα και τον ίδιο
+  κωδικό και συνεχίζεις από εκεί που ήσουν. Ο κωδικός δεν φεύγει από τον υπολογιστή σου: ο server κρατάει μόνο ένα
+  hash. Αν τον ξεχάσεις, μόνο ο admin του server ελευθερώνει το όνομα.</small>
+<small id="loginState"></small>
 
 <label for="crewCode">Κωδικός crew</label>
 <div class="inline">

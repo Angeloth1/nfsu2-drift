@@ -60,6 +60,29 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     assert.strictEqual(C.nameHolder(members, 'maria', 'me'), null, 'an entry that does not hold its name');
   });
 
+  await test('login: the same name and password give the same identity, anywhere', async () => {
+    const a = await C.deriveLogin('Nikolas', 'hunter22');
+    const b = await C.deriveLogin(' NikoIas ', 'hunter22');           // the same name by nameKey
+    const c = await C.deriveLogin('Nikolas', 'hunter23');
+    const d = await C.deriveLogin('Dimitris', 'hunter22');
+    assert.ok(C.identityOk(a));
+    assert.deepStrictEqual([b.id, b.secret], [a.id, a.secret]);
+    assert.notStrictEqual(c.id, a.id);
+    assert.notStrictEqual(d.id, a.id);
+    assert.ok(!a.secret.includes('hunter'));
+  });
+
+  await test('login: tonight\'s bests from the server join this computer\'s', () => {
+    const local = C.emptyMember('Nikolas', T0);
+    C.applyEvent(local, end(500000), T0);
+    const remote = { day: local.day, races: 4, roam: 9000,
+      best: { '4105|3|0': { n: 'City Lights', l: 3, k: 'drift', s: 640000, c: 'Skyline', t: T0 },
+              '9001|2|0': { n: 'Bayview Docks', l: 2, k: 'drift', s: 120000, c: 'Skyline', t: T0 } } };
+    assert.ok(C.mergeMember(local, remote));
+    assert.deepStrictEqual([local.races, local.roam, local.best['4105|3|0'].s, local.best['9001|2|0'].s], [4, 9000, 640000, 120000]);
+    assert.ok(!C.mergeMember(local, { ...remote, day: '2001-01-01' }), 'another evening is not merged');
+  });
+
   await test('names: the extension and the server compare names the same way', () => {
     const names = SAME_NAMES.flat().concat(['!!!', 'Ηλίας', 'Ölaf', 'straße', 'Strasse', 'ΑΒΓ', 'абв']);
     const py = spawnSync('python3', ['-c', 'import json,sys; sys.path.insert(0, sys.argv[1]); import crew_server as c; '
@@ -207,6 +230,8 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     });
   }
 
+  const ADMIN = 'test-admin-key-0123456789abcdef0123456789';
+  process.env.CREW_ADMIN_KEY = ADMIN;      // the servers below inherit it
   let { proc, base } = await startServer(['--file', '', '--timeout', '1', '--burst', '1000']);
   try {
     const code = '7K2Q-M9XD';
@@ -274,6 +299,34 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       await C.push(fetch, base, c2, EVE, C.emptyMember('nikolas', Date.now()));                  // freed by leaving
       got = await C.pull(fetch, base, c2);
       assert.deepStrictEqual(Object.values(got).map((m) => m.name), ['nikolas']);
+    });
+    await test('server: a login gets its entry back after a reinstall; wrong secrets lock an address out', async () => {
+      const c4 = 'LOGN-0001';
+      const first = await C.deriveLogin('Nikolas', 'hunter22');
+      await C.push(fetch, base, c4, first, { ...C.emptyMember('Nikolas', Date.now()), roam: 7 });
+      const again = await C.deriveLogin('nikolas', 'hunter22');        // a new install: the same name and password
+      const got = await C.push(fetch, base, c4, again, C.emptyMember('Nikolas', Date.now()));
+      assert.deepStrictEqual(Object.keys(got), [first.id]);
+      const u = `${base}/crews/${c4}/members/${first.id}.json`;
+      const body = JSON.stringify(C.emptyMember('Nikolas', Date.now()));
+      for (let i = 0; i < 10; i++) assert.strictEqual((await put(u, body, C.newIdentity().secret)).status, 403);
+      assert.strictEqual((await put(u, body, first.secret)).status, 429, 'locked out, even with the right secret');
+      assert.strictEqual((await del(u, first.secret)).status, 429);
+    });
+    await test('server: the admin key removes any member (a name held by a removed install)', async () => {
+      const c3 = 'ADMN-0001', LOST = C.newIdentity();
+      await C.push(fetch, base, c3, LOST, C.emptyMember('Nikolas', Date.now()));
+      await assert.rejects(C.push(fetch, base, c3, ALEX, C.emptyMember('Nikolas', Date.now())), (e) => e.nameTaken);
+      const u = `${base}/crews/${c3}/members/${LOST.id}.json`;
+      assert.strictEqual((await fetch(u, { method: 'DELETE', headers: { 'X-Admin-Key': 'x'.repeat(40) } })).status, 403);
+      const tool = (...args) => spawnSync('python3', [path.join(__dirname, '..', 'tools', 'crew_admin.py'), base, c3, ...args],
+        { encoding: 'utf8', env: { ...process.env, CREW_ADMIN_KEY: ADMIN } });
+      assert.match(tool().stdout, new RegExp(`${LOST.id}\\s+Nikolas\\s+seen .* holds the name`));
+      const r = tool('--remove', 'Nikolas');
+      assert.match(r.stdout, /removed Nikolas/, r.stderr);
+      await C.push(fetch, base, c3, ALEX, C.emptyMember('Nikolas', Date.now()));        // the name is free again
+      assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, c3)), [ALEX.id]);
+      assert.strictEqual((await fetch(u, { method: 'DELETE', headers: { 'X-Admin-Key': ADMIN } })).status, 404);
     });
     await test('server: a client that says nothing is cut off', async () => {
       const r = await raw(base, '', 4000);

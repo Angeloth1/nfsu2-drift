@@ -34,8 +34,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     })().then(() => reply(true), () => reply(false));
     return true;
   }
-  if (msg.type === 'nfsu2-identity') {
-    identity().then((who) => reply({ id: who.id }), () => reply(null));
+  if (msg.type === 'nfsu2-identity') {          // the options page: which ids are this player's
+    myIds(msg.name || '').then((ids) => reply({ ids }), () => reply(null));
     return true;
   }
   if (msg.type === 'nfsu2-test') {
@@ -116,7 +116,7 @@ async function handle(ev) {
 // ---- Crew ----
 
 const crew = { member: null, dirty: true, lastPush: 0, lastSig: '', code: '', board: null, error: false,
-               errorText: '', online: '', connected: false, missing: '' };
+               errorText: '', online: '', connected: false, missing: '', adopted: '' };
 
 async function loadMember(name) {
   if (crew.member && crew.member.name === name) return crew.member;
@@ -126,25 +126,44 @@ async function loadMember(name) {
 }
 const saveMember = () => chrome.storage.local.set({ crewMember: crew.member });
 
-// This player's id and secret on crew servers (see crew.js). Made once, here only (the options page asks for it),
-// and kept in sync storage: a second id for the same player would find their own name taken.
-let identityP = null;
-function identity() {
-  identityP = identityP || (async () => {
+// This player's id and secret on crew servers (see crew.js). With a login (a password for the name, set in the
+// options), they come from the name and the password, the same on every computer. Without one, a random identity
+// made once, here only, and kept in sync storage.
+let randomP = null;
+function randomIdentity() {
+  randomP = randomP || (async () => {
     const { crewIdentity } = await chrome.storage.sync.get('crewIdentity');
     if (Crew.identityOk(crewIdentity)) return crewIdentity;
     const who = Crew.newIdentity();
     await chrome.storage.sync.set({ crewIdentity: who });
     return who;
-  })().catch((e) => { identityP = null; throw e; });
-  return identityP;
+  })().catch((e) => { randomP = null; throw e; });
+  return randomP;
 }
-// When the crew code or the server changes, this player's entry is deleted from the crew they were in.
+async function identityFor(name) {
+  const { crewLogin } = await chrome.storage.sync.get('crewLogin');
+  if (crewLogin && Crew.identityOk(crewLogin) && crewLogin.key === Crew.nameKey(name)) return crewLogin;
+  return randomIdentity();
+}
+async function identity() {
+  return identityFor((await chrome.storage.sync.get({ name: '' })).name);
+}
+// Every id this computer owns: its random identity, its login, and the one it is in a crew with.
+async function myIds(name) {
+  const { crewJoined } = await chrome.storage.local.get('crewJoined');
+  const ids = [(await randomIdentity()).id, (await identityFor(name)).id];
+  if (crewJoined && crewJoined.who) ids.push(crewJoined.who.id);
+  return [...new Set(ids)];
+}
+// When the crew code, the server or the identity (a login) changes, this player's entry is deleted from the crew
+// they were in, with the identity they joined it with.
 async function leaveOldCrew(code, server, who) {
   const { crewJoined } = await chrome.storage.local.get('crewJoined');
-  if (!crewJoined || (crewJoined.code === code && crewJoined.server === server)) return;
+  if (!crewJoined) return;
+  const was = crewJoined.who && Crew.identityOk(crewJoined.who) ? crewJoined.who : await randomIdentity();
+  if (crewJoined.code === code && crewJoined.server === server && was.id === who.id) return;
   try {
-    await Crew.leave(fetch, crewJoined.server, crewJoined.code, who);
+    await Crew.leave(fetch, crewJoined.server, crewJoined.code, was);
     log(`Crew ${crewJoined.code}: βγήκες, η εγγραφή σου σβήστηκε από τον server`);
   } catch (e) {
     log(`Crew ${crewJoined.code}: δεν σβήστηκε η εγγραφή σου (${String(e && e.message || e)})`);
@@ -191,13 +210,23 @@ async function crewTick(msg) {
   m.now = now;
   const sig = JSON.stringify([now.mode, now.track, now.lap, now.score, now.finished]);
   let pushed = null;
+  // The first time in this crew with this identity (a login on a new computer, say): take tonight's bests the
+  // server already has for this player before sending this computer's.
+  const adopt = `${cfg.crewServer}|${code}|${who.id}`;
+  if (crew.adopted !== adopt) {
+    try {
+      const all = await Crew.pull(fetch, cfg.crewServer, code);
+      if (Crew.mergeMember(m, all[who.id])) { crew.dirty = true; await saveMember(); }
+      crew.adopted = adopt;
+    } catch (_) { /* the server does not answer: the push below says so */ }
+  }
   try {
     const changed = crew.dirty || sig !== crew.lastSig;
     if ((changed && ms - crew.lastPush >= PUSH_MIN_MS) || ms - crew.lastPush >= PUSH_MAX_MS) {
       m.updated = ms;
       pushed = await Crew.push(fetch, cfg.crewServer, code, who, m);
       Object.assign(crew, { lastPush: ms, lastSig: sig, dirty: false });
-      await chrome.storage.local.set({ crewJoined: { code, server: cfg.crewServer } });
+      await chrome.storage.local.set({ crewJoined: { code, server: cfg.crewServer, who } });
       await saveMember();
     }
     const members = pushed || await Crew.pull(fetch, cfg.crewServer, code);

@@ -45,13 +45,44 @@
     const s = [...raw.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()].map((c) => SAME.get(c) || c).join('');
     return s.replace(/[^\p{L}\p{N}]/gu, '') || raw.trim().toLowerCase();
   }
-  // The other member of the crew that holds this name, or null.
-  function nameHolder(members, name, myId) {
-    const k = nameKey(name);
+  // The other member of the crew that holds this name, or null. myIds: this player's id, or all ids they own.
+  function nameHolder(members, name, myIds) {
+    const k = nameKey(name), mine = new Set([].concat(myIds || []));
     for (const [id, m] of Object.entries(members || {})) {
-      if (id !== myId && m && m.claimed === true && nameKey(m.name) === k) return m;
+      if (!mine.has(id) && m && m.claimed === true && nameKey(m.name) === k) return m;
     }
     return null;
+  }
+
+  // A login: the id and secret made from the name and a password, so that the same name and password give the same
+  // entry on any computer and after a reinstall. The password never leaves this computer: only the secret goes to
+  // the server, which keeps only its SHA-256. PBKDF2 makes guessing slow, and the server locks an address out of an
+  // entry after 10 wrong secrets in an hour. Names that count as the same (nameKey) give the same login.
+  const LOGIN_MIN = 6;
+  const LOGIN_ITERATIONS = 210000;
+  const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  async function deriveLogin(name, password, iterations = LOGIN_ITERATIONS) {
+    const subtle = globalThis.crypto.subtle, enc = new TextEncoder(), key = nameKey(name);
+    const base = await subtle.importKey('raw', enc.encode(String(password).normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+    const bits = await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(`nfsu2-crew-login|${key}`),
+                                           iterations }, base, 256);
+    const secret = b64url(new Uint8Array(bits));
+    const id = b64url(new Uint8Array(await subtle.digest('SHA-256', enc.encode(`nfsu2-crew-id|${secret}`)))).slice(0, 16);
+    return { id, secret, key, login: true };
+  }
+
+  // After a login on a new computer: tonight's bests from the server join this computer's (the better one stays).
+  function mergeMember(local, remote) {
+    if (!remote || remote.day !== local.day) return false;
+    let changed = false;
+    const better = (a, b) => (b.k === 'drift' ? b.s > a.s : b.s > 0 && b.s < a.s);
+    for (const [k, b] of Object.entries(remote.best || {})) {
+      const a = local.best[k];
+      if (!a || better(a, b)) { local.best[k] = { ...b }; changed = true; }
+    }
+    if ((remote.races || 0) > (local.races || 0)) { local.races = remote.races; changed = true; }
+    if ((remote.roam || 0) > (local.roam || 0)) { local.roam = remote.roam; changed = true; }
+    return changed;
   }
   const newIdentity = () => ({ id: randomToken(16), secret: randomToken(43) });
   const identityOk = (x) => !!x && /^[A-Za-z0-9_-]{16}$/.test(x.id || '') && /^[A-Za-z0-9_-]{43}$/.test(x.secret || '');
@@ -265,6 +296,7 @@
   }
 
   const api = { ONLINE_MS, SAME_RACE_MS, codeOk, normCode, newCode, nameKey, nameHolder, newIdentity, identityOk,
+                LOGIN_MIN, deriveLogin, mergeMember,
                 randomToken, sessionDay,
                 nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
                 serverOk, forWidget, WIDGET_MSG };
