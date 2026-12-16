@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "NFSU2 drift",
+  "version": "0.5.0",
+  "description": "Η crew σου μέσα στο παιχνίδι του nfsu2.xyz και τα αποτελέσματά σου στο Discord. Διαβάζει μόνο το read-only feed του παιχνιδιού.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://discord.com/api/webhooks/*", "https://discordapp.com/api/webhooks/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://nfsu2.xyz/*", "https://www.nfsu2.xyz/*"],
+      "js": ["core.js", "crew.js", "overlay.js", "content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "action": { "default_title": "NFSU2 drift: ρυθμίσεις" }
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- A stand-in for the game's /widget-sandbox.html: a mock window.nfsu2Widget, then the Drift Scoreboard widget's
+     own files. It feeds the widget a free roam car message so the crew board may show. tests/e2e/run.js only. -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="widget/style.css"></head>
+<body>
+<div id="pic">
+  <div id="board" class="board hidden" data-corner="mid-right">
+    <div class="head"><span id="title" class="title"></span><span id="lap" class="chip"></span></div>
+    <div id="scoreRow" class="score-row"><div id="score" class="score">0</div>
+      <div class="pending-row"><span id="pending" class="pending"></span><span id="mult" class="mult"></span></div>
+      <div id="pace" class="pace"></div></div>
+    <div id="raceRow" class="race-row" hidden><div id="place" class="place"></div><div id="lapTime" class="lap-time"></div></div>
+    <div id="stats" class="stats"></div>
+    <div id="final" class="final" hidden><div id="finalHead" class="final-head"></div><div id="finalScore" class="final-score"></div>
+      <div id="finalPb" class="final-pb"></div><div id="finalStats" class="stats"></div></div>
+    <div id="refs" class="refs"></div><div id="pops" class="pops"></div>
+  </div>
+  <div id="crew" class="board crew hidden" data-corner="top-right"></div>
+</div>
+<script>
+  const handlers = {};
+  window.nfsu2Widget = {
+    lang: 'el', settings: {}, on: (k, f) => { (handlers[k] = handlers[k] || []).push(f); },
+    getKV: () => null, setKV: () => {}, assetText: () => null,
+  };
+  setInterval(() => {
+    for (const f of handlers.car || []) f({ nfsu2: 'car', v: 1, car: true, time: performance.now() / 1000,
+      state: { world: true, roam: true }, race: { kind: 'none', driftScore: 0 }, drift: { on: false }, events: {} });
+  }, 250);
+</script>
+<script src="widget/core.js"></script>
+<script src="widget/main.js"></script>
+</body></html>

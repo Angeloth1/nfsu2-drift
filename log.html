@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<title>NFSU2 drift: live log</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.45 system-ui, sans-serif; background: #111; color: #eee; max-width: 900px; margin: 24px auto; padding: 0 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  .hint { color: #aaa; margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; background: #181818; border: 1px solid #2a2a2a;
+    border-radius: 8px; padding: 12px 14px; }
+  .grid div:nth-child(odd) { color: #999; }
+  .ok { color: #c8f088; } .bad { color: #ff7a7a; } .warn { color: #ffcf6b; }
+  button { padding: 7px 14px; border: 0; border-radius: 6px; font: inherit; cursor: pointer; background: #2a2a2a; color: #eee; font-weight: 600; }
+  button.main { background: #c8f088; color: #111; font-weight: 700; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  #log { font: 13px/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace; background: #0b0b0b; border: 1px solid #2a2a2a;
+    border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; max-height: 60vh; overflow: auto; }
+  #log .t { color: #777; }
+  #log .lost { color: #ff9a7a; }
+  #log .end { color: #c8f088; font-weight: 700; }
+  #log .err { color: #ff7a7a; }
+  #recInfo { color: #bbb; }
+</style>
+</head>
+<body>
+<h1>Live log</h1>
+<p class="hint">Τι βλέπει η επέκταση από το παιχνίδι και τι στέλνει. Άφησέ το ανοιχτό σε άλλο παράθυρο όσο παίζεις.</p>
+
+<div class="grid" id="status"></div>
+
+<h2>Καταγραφή του feed</h2>
+<p class="hint">Κρατάει πόντους, drift, πολλαπλασιαστή και κατάσταση του αγώνα, ως 15 λεπτά κάθε φορά. Οι
+  παλιές καταγραφές μένουν μέχρι να τις σβήσεις. Με αυτή ελέγχεται αν τα
+  «χαμένα drift» μετράνε σωστά. Δεν κρατάει θέσεις στον χάρτη ούτε τίποτα από τη σελίδα.</p>
+<div class="bar">
+  <button class="main" id="recBtn">Ξεκίνα καταγραφή</button>
+  <button id="recSave">Λήψη καταγραφών</button>
+  <button id="recClear">Σβήσε τις καταγραφές</button>
+  <span id="recInfo"></span>
+</div>
+
+<h2>Log</h2>
+<div class="bar">
+  <button id="logSave">Λήψη log</button>
+  <button id="logClear">Καθαρισμός</button>
+</div>
+<div id="log"></div>
+<script src="log.js"></script>
+</body>
+</html>

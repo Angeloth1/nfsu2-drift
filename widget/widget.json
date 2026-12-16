@@ -1,0 +1,190 @@
+{
+  "manifestVersion": 1,
+  "id": "drift.scoreboard",
+  "name": "Drift Scoreboard",
+  "version": "0.2.1",
+  "author": "",
+  "description": "Live drift scoreboard: score, drift, multiplier, pace against your best, final card. With the NFSU2 drift extension, your crew's board too.",
+  "games": [
+    "ug2"
+  ],
+  "layer": "overlay",
+  "entry": "index.html",
+  "feeds": [
+    "car"
+  ],
+  "rateHz": 30,
+  "capabilities": [
+    "storage"
+  ],
+  "settings": [
+    {
+      "key": "corner",
+      "label": "Position in races",
+      "type": "select",
+      "default": "mid-right",
+      "options": [
+        {
+          "value": "top-left",
+          "label": "Top left"
+        },
+        {
+          "value": "top-right",
+          "label": "Top right"
+        },
+        {
+          "value": "mid-left",
+          "label": "Middle left"
+        },
+        {
+          "value": "mid-right",
+          "label": "Middle right"
+        },
+        {
+          "value": "bottom-left",
+          "label": "Bottom left"
+        },
+        {
+          "value": "bottom-right",
+          "label": "Bottom right"
+        }
+      ]
+    },
+    {
+      "key": "roamCorner",
+      "label": "Position in free roam",
+      "type": "select",
+      "default": "top-left",
+      "options": [
+        {
+          "value": "top-left",
+          "label": "Top left"
+        },
+        {
+          "value": "top-right",
+          "label": "Top right"
+        },
+        {
+          "value": "mid-left",
+          "label": "Middle left"
+        },
+        {
+          "value": "mid-right",
+          "label": "Middle right"
+        },
+        {
+          "value": "bottom-left",
+          "label": "Bottom left"
+        },
+        {
+          "value": "bottom-right",
+          "label": "Bottom right"
+        }
+      ]
+    },
+    {
+      "key": "scale",
+      "label": "Size",
+      "type": "number",
+      "min": 60,
+      "max": 160,
+      "step": 5,
+      "default": 100,
+      "unit": "%"
+    },
+    {
+      "key": "opacity",
+      "label": "Background",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 78,
+      "unit": "%"
+    },
+    {
+      "key": "accent",
+      "label": "Accent colour",
+      "type": "color",
+      "default": "#c8f088"
+    },
+    {
+      "key": "pace",
+      "label": "Pace against my best",
+      "type": "bool",
+      "default": true,
+      "help": "Points ahead or behind your best run on this track at the same race time."
+    },
+    {
+      "key": "pops",
+      "label": "Pop-ups for each drift",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "roam",
+      "label": "Show in free roam drift mode",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "races",
+      "label": "Show in other races too",
+      "type": "bool",
+      "default": false,
+      "help": "Circuit, sprint and the rest: place, lap and lap times."
+    },
+    {
+      "key": "finalCard",
+      "label": "Final card after the finish",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "crew",
+      "label": "Crew board",
+      "type": "bool",
+      "default": true,
+      "help": "Needs the NFSU2 drift browser extension with a crew code. Shows scores only, never positions."
+    },
+    {
+      "key": "crewCorner",
+      "label": "Crew board position",
+      "type": "select",
+      "default": "top-right",
+      "options": [
+        {
+          "value": "top-left",
+          "label": "Top left"
+        },
+        {
+          "value": "top-right",
+          "label": "Top right"
+        },
+        {
+          "value": "mid-left",
+          "label": "Middle left"
+        },
+        {
+          "value": "mid-right",
+          "label": "Middle right"
+        },
+        {
+          "value": "bottom-left",
+          "label": "Bottom left"
+        },
+        {
+          "value": "bottom-right",
+          "label": "Bottom right"
+        }
+      ]
+    }
+  ],
+  "hotkeys": [
+    {
+      "id": "toggle",
+      "label": "Show or hide the scoreboard",
+      "default": "Alt+J"
+    }
+  ]
+}

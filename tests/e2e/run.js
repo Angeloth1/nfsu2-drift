@@ -1,0 +1,175 @@
+// End to end: the real extension in headless Chrome, on a stand-in for the game's page (site/game.html) served as
+// https://nfsu2.xyz, with server/crew_server.py as the crew server and three other members in the crew.
+//   node tests/e2e/run.js [background.png] [out.png]
+// Needs Chrome (Extensions.loadUnpacked over --remote-debugging-pipe), python3 and openssl.
+'use strict';
+const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
+const { spawn, execFileSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const CODE = '7K2Q-M9XD', CREW_PORT = 8788, WEB_PORT = 8443;   // 8787 stays free for a real test server
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nfsu2-e2e-'));
+const procs = [];
+let refresh = null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function extensionCopy() {
+  const dir = path.join(tmp, 'ext');
+  fs.mkdirSync(dir);
+  for (const f of ['manifest.json', 'config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js',
+                   'format.js', 'sample.js', 'options.html', 'options.js', 'log.html', 'log.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+  // The settings a player would type in the options page, and access to the local crew server.
+  const cfg = fs.readFileSync(path.join(dir, 'config.js'), 'utf8')
+    .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}'`);
+  fs.writeFileSync(path.join(dir, 'config.js'), cfg);
+  const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  man.host_permissions.push('http://127.0.0.1/*');
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(man));
+  return dir;
+}
+
+function site(bg) {
+  const dir = path.join(tmp, 'site');
+  fs.mkdirSync(dir);
+  fs.copyFileSync(path.join(__dirname, 'site', 'game.html'), path.join(dir, 'game.html'));
+  fs.copyFileSync(path.join(__dirname, 'site', 'widget-frame.html'), path.join(dir, 'widget-frame.html'));
+  fs.mkdirSync(path.join(dir, 'widget'));
+  for (const f of ['style.css', 'main.js']) fs.copyFileSync(path.join(ROOT, 'widget', f), path.join(dir, 'widget', f));
+  fs.copyFileSync(path.join(ROOT, 'core.js'), path.join(dir, 'widget', 'core.js'));
+  if (bg) fs.copyFileSync(bg, path.join(dir, 'bg.png'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(tmp, 'key.pem'),
+    '-out', path.join(tmp, 'cert.pem'), '-days', '1', '-subj', '/CN=nfsu2.xyz', '-addext', 'subjectAltName=DNS:nfsu2.xyz'],
+    { stdio: 'ignore' });
+  const py = `import http.server, ssl, functools
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=${JSON.stringify(dir)})
+h.log_message = lambda *a: None
+s = http.server.ThreadingHTTPServer(('127.0.0.1', ${WEB_PORT}), h)
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(${JSON.stringify(path.join(tmp, 'cert.pem'))}, ${JSON.stringify(path.join(tmp, 'key.pem'))})
+s.socket = c.wrap_socket(s.socket, server_side=True)
+s.serve_forever()`;
+  procs.push(spawn('python3', ['-c', py], { stdio: 'ignore' }));
+}
+
+async function seedCrew() {
+  procs.push(spawn('python3', [path.join(ROOT, 'server', 'crew_server.py'), '--host', '127.0.0.1', '--port', String(CREW_PORT),
+    '--file', ''], { stdio: 'ignore' }));
+  await sleep(800);
+  const now = Date.now();
+  const day = require(path.join(ROOT, 'crew.js')).sessionDay(now);
+  const best = (s, t) => ({ '4105|3|0': { n: 'City Lights', l: 3, k: 'drift', s, c: 'Nissan Skyline', t } });
+  const members = {
+    Dimitris: { v: 1, name: 'Dimitris', day, updated: now, races: 3, roam: 0, best: best(640100, now - 9e5),
+      now: { mode: 'race', kind: 'drift', track: 4105, name: 'City Lights', laps: 3, lap: 2, score: 412550,
+             finished: false, network: true, started: now } },
+    Ravi: { v: 1, name: 'Ravi', day, updated: now, races: 1, roam: 31200, best: best(598000, now - 3e6),
+      now: { mode: 'roam', district: 'Coal Harbor' } },
+    Maria: { v: 1, name: 'Maria', day, updated: now, races: 2, roam: 12000, best: {},
+      now: { mode: 'race', kind: 'drift', track: 4110, name: 'Bayview Docks', laps: 2, lap: 1, score: 188020,
+             finished: false, network: true, started: now - 4e5 } },
+  };
+  // Like real crew mates, they send their state every few seconds: a member not heard from in 45 s is offline.
+  const put = () => Promise.all(Object.entries(members).map(([k, m]) => fetch(
+    `http://127.0.0.1:${CREW_PORT}/crews/${CODE}/members/${k}.json`,
+    { method: 'PUT', headers: { 'X-Crew-Secret': `e2e-secret-of-${k}-0123456789abcdef` },
+      body: JSON.stringify({ ...m, updated: Date.now() }) })));
+  await put();
+  refresh = setInterval(() => put().catch(() => {}), 5000);
+}
+
+function chrome() {
+  const p = spawn('google-chrome-stable', ['--headless=new', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+    `--user-data-dir=${path.join(tmp, 'profile')}`, '--no-first-run', '--window-size=1920,1080', '--hide-scrollbars',
+    '--host-resolver-rules=MAP nfsu2.xyz 127.0.0.1', '--ignore-certificate-errors', 'about:blank'],
+    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  procs.push(p);
+  let id = 0, buf = '';
+  const waiting = new Map();
+  p.stdio[4].on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\0')) >= 0) {
+      const msg = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      if (msg.id && waiting.has(msg.id)) { waiting.get(msg.id)(msg); waiting.delete(msg.id); }
+    }
+  });
+  return (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const m = { id: ++id, method, params };
+    if (sessionId) m.sessionId = sessionId;
+    waiting.set(m.id, (r) => (r.error ? reject(new Error(`${method}: ${r.error.message}`)) : resolve(r.result)));
+    p.stdio[3].write(JSON.stringify(m) + '\0');
+  });
+}
+
+(async () => {
+  const bg = process.argv[2], out = process.argv[3] || path.join(tmp, 'e2e.png');
+  try {
+    const ext = extensionCopy();
+    site(bg);
+    await seedCrew();
+    const cdp = chrome();
+    await sleep(1000);
+    const { id } = await cdp('Extensions.loadUnpacked', { path: ext });
+    console.log('extension loaded:', id);
+    const { targetId } = await cdp('Target.createTarget', { url: `https://nfsu2.xyz:${WEB_PORT}/game.html` });
+    const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
+    await sleep(20000);    // the race runs, the extension ticks every 3 s
+    const shot = await cdp('Page.captureScreenshot', { format: 'png' }, sessionId);
+    fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
+    console.log('screenshot:', out);
+
+    // The crew board inside the widget frame. A sandboxed frame runs in its own process (its own CDP target).
+    await cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
+    await sleep(500);
+    const { targetInfos } = await cdp('Target.getTargets');
+    const wt = targetInfos.find((t) => t.type === 'iframe' && /widget-frame\.html$/.test(t.url));
+    assert.ok(wt, 'the widget frame is there: ' + targetInfos.map((t) => t.type + ' ' + t.url).join(', '));
+    const ws = await cdp('Target.attachToTarget', { targetId: wt.targetId, flatten: true });
+    const { executionContextId } = await cdp('Page.createIsolatedWorld',
+      { frameId: wt.targetId, worldName: 'e2e' }, ws.sessionId);
+    const crewText = (await cdp('Runtime.evaluate', { contextId: executionContextId, returnByValue: true,
+      expression: "(() => { const c = document.getElementById('crew'); return c.classList.contains('hidden') ? 'HIDDEN' : c.innerText; })()" },
+      ws.sessionId)).result.value;
+    console.log('--- crew board in the widget ---\n' + crewText);
+    assert.match(crewText, /Alex[\s\S]*City Lights 2\/3[\s\S]*215,778/);
+    assert.match(crewText, /Dimitris[\s\S]*ίδιος αγώνας/);
+    assert.doesNotMatch(crewText, /412,550/, 'Dimitris\'s score is hidden in the same race');
+    assert.doesNotMatch(crewText, /7K2Q/, 'the crew code does not go to the widget');
+    console.log('ok   the widget shows the crew board, with the same-race score hidden');
+
+    // The Live log page of the extension, read from its own storage.
+    const page = await cdp('Target.createTarget', { url: `chrome-extension://${id}/log.html` });
+    const ps = await cdp('Target.attachToTarget', { targetId: page.targetId, flatten: true });
+    await sleep(1500);
+    const read = async (expr) => (await cdp('Runtime.evaluate', { expression: expr, returnByValue: true }, ps.sessionId)).result.value;
+    const status = await read("document.getElementById('status').innerText");
+    const logText = await read("document.getElementById('log').innerText");
+    console.log('--- log page status ---\n' + status + '\n--- log ---\n' + logText);
+    assert.match(status, /συνδεδεμένο/);
+    assert.match(logText, /Το παιχνίδι απάντησε/);
+    assert.match(logText, /Αγώνας ξεκίνησε: drift «City Lights»/);
+    assert.match(logText, /drift \+58,151/);
+    assert.match(logText, /Crew online: .*Alex/);
+    assert.match(logText, /Το widget δείχνει τον πίνακα της crew/);
+    await read("document.getElementById('recBtn').click()");
+    await sleep(8000);
+    const recInfo = await read("document.getElementById('recInfo').textContent");
+    assert.match(recInfo, /^γράφει · καταγραφή: \d\d:\d\d \([\d,]+ frames\)$/, 'the recording has frames: ' + recInfo);
+    console.log('ok   the recording runs:', recInfo);
+
+    const crew = await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/members.json`)).json();
+    const me = Object.values(crew).find((m) => m.name === 'Alex');
+    assert.ok(me, 'the extension pushed this player into the crew');
+    assert.strictEqual(me.now.mode, 'race');
+    assert.strictEqual(me.now.name, 'City Lights');
+    assert.strictEqual(me.now.score, 215778);
+    console.log('ok   the extension pushed: race City Lights, score', me.now.score);
+  } catch (e) {
+    console.log('FAIL', e.stack);
+    process.exitCode = 1;
+  } finally {
+    clearInterval(refresh);
+    for (const p of procs) p.kill();
+    await sleep(300);
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  }
+})();

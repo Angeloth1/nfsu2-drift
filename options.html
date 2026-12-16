@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<title>NFSU2 drift: ρυθμίσεις</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; background: #111; color: #eee; max-width: 660px; margin: 32px auto; padding: 0 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 32px 0 4px; padding-top: 16px; border-top: 1px solid #2a2a2a; }
+  p.hint { color: #aaa; margin: 0 0 12px; }
+  .welcome { background: #1b2414; border: 1px solid #3c5a1f; border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+  label { display: block; margin: 14px 0 4px; font-weight: 600; }
+  input[type=text], input[type=url], input[type=number], select { width: 100%; box-sizing: border-box; padding: 8px 10px;
+    background: #1c1c1c; color: #eee; border: 1px solid #333; border-radius: 6px; font: inherit; }
+  .inline { display: flex; gap: 8px; }
+  .inline input { flex: 1; }
+  .row { display: flex; gap: 10px; align-items: center; margin: 10px 0; }
+  .row label { margin: 0; font-weight: 400; }
+  small { color: #999; display: block; margin-top: 2px; }
+  details { margin-top: 12px; color: #bbb; }
+  button { padding: 8px 16px; border: 0; border-radius: 6px; font: inherit; cursor: pointer;
+    background: #c8f088; color: #111; font-weight: 700; }
+  button.ghost { background: #2a2a2a; color: #eee; font-weight: 600; }
+  .actions { margin-top: 28px; display: flex; gap: 8px; }
+  #msg { margin-top: 14px; color: #c8f088; min-height: 1.5em; }
+  #msg.err { color: #ff7a7a; }
+</style>
+</head>
+<body>
+<h1>NFSU2 drift</h1>
+<p class="hint">Η crew σου μέσα στο παιχνίδι, και τα αποτελέσματά σου στο Discord. · <a href="log.html" target="_blank" style="color:#c8f088">Live log</a></p>
+
+<div class="welcome" id="welcome" hidden>
+  Καλώς ήρθες! Γράψε το όνομά σου στο παιχνίδι και τον κωδικό της crew σου, και πάτα <b>Αποθήκευση</b>.
+  Αν δεν έχεις κωδικό, πάτα <b>Νέα crew</b> και δώσ' τον στους φίλους σου.
+</div>
+
+<label for="name">Όνομα στο παιχνίδι</label>
+<input type="text" id="name" maxlength="24" placeholder="όπως στο Online → Your name">
+
+<label for="crewCode">Κωδικός crew</label>
+<div class="inline">
+  <input type="text" id="crewCode" maxlength="9" placeholder="π.χ. 7K2Q-M9XD" autocomplete="off" spellcheck="false">
+  <button type="button" class="ghost" id="newCrew">Νέα crew</button>
+  <button type="button" class="ghost" id="copyCrew">Αντιγραφή</button>
+</div>
+<small>Όποιος έχει τον κωδικό μπαίνει στην crew. Η crew βλέπει μόνο σκορ: πίστα, γύρο, πόντους. Ποτέ θέση στον χάρτη.</small>
+
+<details id="serverBox">
+  <summary>Server της crew</summary>
+  <label for="crewServer">Διεύθυνση</label>
+  <input type="url" id="crewServer" placeholder="https://… (η διεύθυνση του server της crew)">
+  <small>Ίδιος για όλη την crew. Στην αποθήκευση ο Chrome ζητάει άδεια για αυτή τη διεύθυνση.</small>
+</details>
+
+<h2>Ο πίνακας της crew στο παιχνίδι</h2>
+<div class="row"><input type="checkbox" id="crewShow"><label for="crewShow">Να φαίνεται</label></div>
+<label for="crewCorner">Θέση</label>
+<select id="crewCorner">
+  <option value="top-right">Πάνω δεξιά</option>
+  <option value="top-left">Πάνω αριστερά</option>
+  <option value="mid-right">Μέση δεξιά</option>
+  <option value="mid-left">Μέση αριστερά</option>
+  <option value="bottom-right">Κάτω δεξιά</option>
+  <option value="bottom-left">Κάτω αριστερά</option>
+</select>
+<label for="crewScale">Μέγεθος (%)</label>
+<input type="number" id="crewScale" min="60" max="160" step="5">
+<div class="row"><input type="checkbox" id="crewCompact"><label for="crewCompact">Μέσα σε αγώνα μόνο το «ποιος παίζει τώρα»</label></div>
+
+<h2>Discord (προαιρετικό)</h2>
+<label for="webhook">Webhook του καναλιού</label>
+<input type="url" id="webhook" placeholder="https://discord.com/api/webhooks/…">
+<small>Discord: Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL. Καλύτερα ένα δικό του κανάλι, π.χ. #drift-live.</small>
+<label for="userId">Discord ID (προαιρετικό)</label>
+<input type="text" id="userId" maxlength="24" placeholder="π.χ. 123456789012345678">
+<small>Το μήνυμα γράφει @εσένα, χωρίς να στέλνει ειδοποίηση.</small>
+<div class="row"><input type="checkbox" id="postEnd"><label for="postEnd">Αποτέλεσμα κάθε αγώνα</label></div>
+<div class="row"><input type="checkbox" id="attachJson"><label for="attachJson">Με τα δεδομένα του αγώνα σε αρχείο JSON (για το bot)</label></div>
+<div class="row"><input type="checkbox" id="postStart"><label for="postStart">Όταν ξεκινάς αγώνα</label></div>
+<div class="row"><input type="checkbox" id="postQuit"><label for="postQuit">Όταν βγαίνεις από αγώνα πριν τον τερματισμό</label></div>
+<div class="row"><input type="checkbox" id="roamBest"><label for="roamBest">Νέο free roam Best</label></div>
+<label for="raceDriftMin">Μεγάλο drift μέσα στον αγώνα, από τόσους πόντους (0 = όχι)</label>
+<input type="number" id="raceDriftMin" min="0" step="1000">
+<label for="roamMin">Drift στο free roam, από τόσους πόντους (0 = μόνο τα νέα Best)</label>
+<input type="number" id="roamMin" min="0" step="1000">
+
+<div class="actions">
+  <button id="save">Αποθήκευση</button>
+  <button id="test" class="ghost">Δοκιμαστικό μήνυμα στο Discord</button>
+</div>
+<div id="msg"></div>
+<script src="config.js"></script>
+<script src="crew.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

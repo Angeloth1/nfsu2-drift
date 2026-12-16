@@ -1,0 +1,355 @@
+// Tests for crew.js, then server/crew_server.py: round trip, refusals, limits, saving across a restart.
+// Run:  node tests/crew.js
+'use strict';
+const assert = require('assert');
+const path = require('path');
+const net = require('net');
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const C = require('../crew.js');
+
+let passed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; console.log('ok  ', name); }
+  catch (e) { console.log('FAIL', name); console.log(e.stack); process.exitCode = 1; }
+}
+
+const T0 = new Date(2026, 11, 15, 22, 0, 0).getTime();   // 15/12 22:00 local
+const race = (o = {}) => ({ mode: 'race', kind: 'drift', track: 4105, name: 'City Lights', laps: 3, lap: 2,
+                            score: 300000, finished: false, network: true, started: T0, ...o });
+const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', name: 'City Lights', track: 4105,
+  laps: 3, reverse: false, finished: true, score, time: 170, carName: 'Nissan Skyline', ...o } });
+
+(async () => {
+  await test('codes: new ones are 8 characters, typing mistakes are forgiven', () => {
+    let i = 0;
+    const seq = [0, 0.1, 0.2, 0.3, 0.5, 0.6, 0.7, 0.99];
+    assert.strictEqual(C.newCode(() => seq[i++]), '0369-GKPZ');
+    assert.strictEqual(C.normCode(' 7k2q m9xd '), '7K2Q-M9XD');
+    assert.strictEqual(C.normCode('7K2Q-M9XO'), '7K2Q-M9X0');
+    assert.strictEqual(C.normCode('7K2Q'), '');
+    assert.ok(C.codeOk('7K2Q-M9XD'));
+  });
+
+  await test('identity: a random id and secret; http only to this computer', () => {
+    const a = C.newIdentity(), b = C.newIdentity();
+    assert.ok(C.identityOk(a) && C.identityOk(b));
+    assert.notStrictEqual(a.id, b.id);
+    assert.notStrictEqual(a.secret, b.secret);
+    assert.ok(!C.identityOk({ id: 'x', secret: a.secret }));
+    assert.ok(C.serverOk('https://crew.example.org'));
+    assert.ok(C.serverOk('http://127.0.0.1:8787/'));
+    assert.ok(!C.serverOk('http://crew.example.org'));
+    assert.ok(!C.serverOk('https://user:pw@crew.example.org'));
+    assert.ok(!C.serverOk('javascript:alert(1)'));
+  });
+
+  const SAME_NAMES = [['Nikolas', ' nikolas ', 'NIKOLAS', 'Niko_las', 'Niko las', 'NikoIas', 'Nikolаs', 'Nikolαs', 'NIKOL4S'],
+    ['Ζήσης', 'ΖΗΣΗΣ', 'ζησης', 'Ζησης!'], ['Dimitris', 'DlMlTRlS', 'Dimitris!'], ['Dimitri']];
+  await test('names: one per crew, the same despite case, accents, symbols and look-alike letters', () => {
+    for (const group of SAME_NAMES.slice(0, 3)) {
+      const k = C.nameKey(group[0]);
+      for (const n of group) if (n !== 'NIKOL4S') assert.strictEqual(C.nameKey(n), k, n);
+    }
+    assert.notStrictEqual(C.nameKey('NIKOL4S'), C.nameKey('Nikolas'));
+    assert.notStrictEqual(C.nameKey('Dimitri'), C.nameKey('Dimitris'));
+    const members = { a: { name: 'Nikolas', claimed: true }, b: { name: 'Maria', claimed: false } };
+    assert.strictEqual(C.nameHolder(members, 'nikoIas', 'me').name, 'Nikolas');
+    assert.strictEqual(C.nameHolder(members, 'nikolas', 'a'), null, 'my own entry');
+    assert.strictEqual(C.nameHolder(members, 'maria', 'me'), null, 'an entry that does not hold its name');
+  });
+
+  await test('names: the extension and the server compare names the same way', () => {
+    const names = SAME_NAMES.flat().concat(['!!!', 'Ηλίας', 'Ölaf', 'straße', 'Strasse', 'ΑΒΓ', 'абв']);
+    const py = spawnSync('python3', ['-c', 'import json,sys; sys.path.insert(0, sys.argv[1]); import crew_server as c; '
+      + 'print(json.dumps([c.name_key(n) for n in json.load(sys.stdin)]))', path.join(__dirname, '..', 'server')],
+      { input: JSON.stringify(names), encoding: 'utf8' });
+    assert.deepStrictEqual(JSON.parse(py.stdout), names.map(C.nameKey), py.stderr);
+  });
+
+  await test('board: whatever another member wrote cannot break it or the page', () => {
+    const evil = JSON.parse(`{
+      "__proto__": {"name": "Proto"},
+      "bad key!": {"name": "X", "updated": ${T0}},
+      "Eve": {"name": {"x": 1}, "updated": ${T0}},
+      "Mal": {"name": "  Mallory with a very very long name  ", "day": "2026-12-15", "updated": ${T0},
+              "now": {"mode": "race", "kind": "<img>", "score": "999", "lap": 1e99, "name": 5},
+              "roam": -5,
+              "best": {"__proto__": {"s": 1}, "constructor": {"s": 2}, "9001|2|0": {"n": "Docks", "l": 2, "s": 1000, "t": 1},
+                       "1|1|0": {"s": "lots"}}}
+    }`);
+    const b = C.buildBoard(evil, 'me', { mode: 'idle' }, T0);
+    assert.deepStrictEqual(b.playing.map((p) => p.name), ['Mallory with a very very']);
+    assert.deepStrictEqual(b.playing[0], { name: 'Mallory with a very very', me: false, mode: 'race', kind: 'drift',
+      track: '', lap: 99, laps: 0, score: 0, same: false, finished: false });
+    assert.deepStrictEqual(b.tonight.map((t) => [t.name, t.rows[0].v]), [['Docks', 1000]]);
+    assert.deepStrictEqual(b.roam, []);
+    assert.strictEqual(({}).name, undefined);
+  });
+
+  await test('board: a member whose clock is 10 minutes wrong is online and in the same race', () => {
+    const now = Date.now();
+    const skew = -600000;     // the server's clock is 10 minutes behind this computer's
+    const raw = { D: { name: 'Dimitris', day: C.sessionDay(now), updated: now + skew - 2000, age: 2000,
+                       now: { mode: 'race', kind: 'drift', track: 4105, laps: 3, lap: 2, score: 1, network: true,
+                              started: now + skew - 90000 } } };
+    const got = C.cleanMembers(C.toLocalClock(raw, now));
+    assert.ok(Math.abs(got.D.updated - (now - 2000)) < 5);
+    const mine = { mode: 'race', kind: 'drift', track: 4105, laps: 3, lap: 2, score: 5, network: true, started: now - 85000 };
+    const b = C.buildBoard(got, 'me', mine, now);
+    assert.deepStrictEqual(b.playing.map((p) => [p.name, p.same]), [['Dimitris', true]]);
+  });
+
+  await test('an evening runs until 06:00', () => {
+    assert.strictEqual(C.sessionDay(T0), '2026-12-15');
+    assert.strictEqual(C.sessionDay(new Date(2026, 11, 16, 3, 0).getTime()), '2026-12-15');
+    assert.strictEqual(C.sessionDay(new Date(2026, 11, 16, 7, 0).getTime()), '2026-12-16');
+  });
+
+  await test('the evening keeps the best per track and the free roam best', () => {
+    const m = C.emptyMember('Alex', T0);
+    assert.ok(C.applyEvent(m, end(600000), T0));
+    assert.ok(C.applyEvent(m, end(550000), T0 + 1000));
+    assert.strictEqual(m.best['4105|3|0'].s, 600000);
+    C.applyEvent(m, end(657995), T0 + 2000);
+    assert.strictEqual(m.best['4105|3|0'].s, 657995);
+    assert.strictEqual(m.races, 3);
+    assert.ok(C.applyEvent(m, { type: 'roam-drift', points: 13664 }, T0));
+    assert.ok(!C.applyEvent(m, { type: 'roam-drift', points: 9000 }, T0));
+    assert.strictEqual(m.roam, 13664);
+    assert.ok(!C.applyEvent(m, end(700000, { finished: false }), T0));
+  });
+
+  await test('a new evening starts empty', () => {
+    const m = C.emptyMember('Alex', T0);
+    C.applyEvent(m, end(600000), T0);
+    C.applyEvent(m, { type: 'roam-drift', points: 5000 }, T0 + 24 * 3600 * 1000);
+    assert.deepStrictEqual([m.day, m.races, Object.keys(m.best).length, m.roam], ['2026-12-16', 0, 0, 5000]);
+  });
+
+  await test('the board: online first by what they do, offline members drop out, scores hidden in the same race', () => {
+    const members = {
+      Alex: { name: 'Alex', day: '2026-12-15', updated: T0 - 999999, now: { mode: 'idle' }, best: {} },
+      Dimitris: { name: 'Dimitris', day: '2026-12-15', updated: T0 - 2000, now: race({ score: 412550, started: T0 + 3000 }), best: {} },
+      Ravi: { name: 'Ravi', day: '2026-12-15', updated: T0 - 5000, now: { mode: 'roam', district: 'Coal Harbor' }, best: {} },
+      Nikos: { name: 'Nikos', day: '2026-12-15', updated: T0 - 60000, now: race(), best: {} },
+      Maria: { name: 'Maria', day: '2026-12-15', updated: T0 - 1000, now: race({ track: 4110, name: 'Bayview', score: 188020 }), best: {} },
+    };
+    const b = C.buildBoard(members, 'Alex', race({ score: 250000 }), T0);
+    assert.deepStrictEqual(b.playing.map((p) => p.name), ['Alex', 'Dimitris', 'Maria', 'Ravi']);
+    const by = Object.fromEntries(b.playing.map((p) => [p.name, p]));
+    assert.strictEqual(by.Dimitris.score, null);          // same online race: hidden
+    assert.strictEqual(by.Dimitris.same, true);
+    assert.strictEqual(by.Maria.score, 188020);         // another race: shown
+    assert.strictEqual(by.Alex.score, 250000);
+    const done = C.buildBoard({ ...members, Dimitris: { ...members.Dimitris, now: race({ score: 640100, finished: true }) } },
+      'Alex', race({ score: 657995, finished: true }), T0);
+    assert.strictEqual(done.playing.find((p) => p.name === 'Dimitris').score, 640100);   // both finished: shown
+  });
+
+  await test('the board: tonight per track (drift high first, races low first) and free roam', () => {
+    const best = (s, t, k = 'drift', key = '4105|3|0', n = 'City Lights') => ({ [key]: { n, l: 3, k, s, c: 'x', t } });
+    const members = {
+      A: { name: 'A', day: '2026-12-15', updated: T0, roam: 29797, best: { ...best(657995, 5), ...best(81.2, 9, 'sprint', '4200|1|0', 'Sprint X') } },
+      B: { name: 'B', day: '2026-12-15', updated: T0, roam: 31200, best: { ...best(640100, 6), ...best(79.9, 8, 'sprint', '4200|1|0', 'Sprint X') } },
+      C: { name: 'C', day: '2026-12-14', updated: T0, roam: 99999, best: best(999999, 7) },
+    };
+    const b = C.buildBoard(members, 'A', { mode: 'idle' }, T0);
+    assert.deepStrictEqual(b.tonight.map((t) => t.name), ['Sprint X', 'City Lights']);
+    assert.deepStrictEqual(b.tonight[1].rows.map((r) => [r.name, r.v]), [['A', 657995], ['B', 640100]]);
+    assert.deepStrictEqual(b.tonight[0].rows.map((r) => r.name), ['B', 'A']);
+    assert.deepStrictEqual(b.roam.map((r) => [r.name, r.v]), [['B', 31200], ['A', 29797]]);
+  });
+
+  await test('to the widget: only names, tracks, laps and scores; a same-race score stays out', async () => {
+    const members = {
+      Alex: { name: 'Alex', day: '2026-12-15', updated: T0, now: race({ score: 250000 }), best: {}, roam: 0 },
+      Dimitris: { name: 'Dimitris', day: '2026-12-15', updated: T0, now: race({ score: 412550 }), best: {}, roam: 0 },
+    };
+    const b = C.buildBoard(members, 'Alex', race({ score: 250000 }), T0);
+    const msg = C.forWidget(b, true, false);
+    const text = JSON.stringify(msg);
+    assert.strictEqual(msg[C.WIDGET_MSG], 1);
+    assert.doesNotMatch(text, /412550/);
+    assert.doesNotMatch(text, /updated|day|started|network|code|server|key/);
+    assert.deepStrictEqual(msg.board.playing.map((p) => [p.name, p.score, p.same]),
+      [['Alex', 250000, false], ['Dimitris', null, true]]);
+    assert.strictEqual(C.forWidget(null, false, true).board, null);
+  });
+
+  // ---- The server ----
+  const SERVER = path.join(__dirname, '..', 'server', 'crew_server.py');
+  function startServer(args) {
+    const proc = spawn('python3', [SERVER, '--host', '127.0.0.1', '--port', '0', ...args]);
+    return new Promise((resolve, reject) => {
+      proc.stdout.on('data', (d) => { const m = String(d).match(/http:\/\/[\d.]+:\d+/); if (m) resolve({ proc, base: m[0] }); });
+      proc.on('error', reject);
+      setTimeout(() => reject(new Error('server did not start')), 5000);
+    });
+  }
+  const ALEX = C.newIdentity(), DIMI = C.newIdentity(), EVE = C.newIdentity();
+  const put = (url, body, secret = ALEX.secret) => fetch(url, { method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...(secret ? { 'X-Crew-Secret': secret } : {}) }, body });
+  const del = (url, secret) => fetch(url, { method: 'DELETE', headers: { 'X-Crew-Secret': secret } });
+  const stop = (proc) => new Promise((r) => { proc.on('exit', r); proc.kill('SIGINT'); });
+  // A request written by hand, for what fetch will not send (a bad Content-Length, a client that says nothing).
+  function raw(base, text, waitMs = 3000) {
+    const u = new URL(base);
+    return new Promise((resolve) => {
+      const sock = net.connect(Number(u.port), u.hostname, () => { if (text) sock.write(text); });
+      let got = '';
+      const t0 = Date.now();
+      sock.on('data', (d) => { got += d; });
+      sock.on('close', () => resolve({ got, closedAfter: Date.now() - t0 }));
+      sock.setTimeout(waitMs, () => { sock.destroy(); resolve({ got, closedAfter: null }); });
+      sock.on('error', () => {});
+    });
+  }
+
+  let { proc, base } = await startServer(['--file', '', '--timeout', '1', '--burst', '1000']);
+  try {
+    const code = '7K2Q-M9XD';
+    const url = (who, c = code) => `${base}/crews/${c}/members/${who.id}.json`;
+    await test('server: two members push, both read the same crew, other crews stay apart', async () => {
+      const a = C.emptyMember('Alex', T0); C.applyEvent(a, end(657995), T0); a.now = race({ finished: true });
+      const d = C.emptyMember('Dimitris', T0); C.applyEvent(d, end(640100), T0);
+      await C.push(fetch, base, code, ALEX, a);
+      await C.push(fetch, base + '/', code, DIMI, d);
+      await C.push(fetch, base, 'ZZZZ-ZZZZ', EVE, C.emptyMember('Other', T0));
+      const got = await C.pull(fetch, base, code);
+      assert.deepStrictEqual(Object.values(got).map((m) => m.name).sort(), ['Alex', 'Dimitris']);
+      const b = C.buildBoard(got, DIMI.id, { mode: 'idle' }, T0 + 1000);
+      assert.deepStrictEqual(b.tonight[0].rows.map((r) => r.v), [657995, 640100]);
+      assert.deepStrictEqual(await C.pull(fetch, base, 'AAAA-AAAA'), {});
+      assert.deepStrictEqual(await (await fetch(base + '/')).json(), { ok: true });
+    });
+    await test('server: only the owner of an entry can change or delete it', async () => {
+      const fake = JSON.stringify({ ...C.emptyMember('Alex', T0), roam: 99999999 });
+      assert.strictEqual((await put(url(ALEX), fake, EVE.secret)).status, 403);
+      assert.strictEqual((await del(url(ALEX), EVE.secret)).status, 403);
+      assert.strictEqual((await put(url(ALEX), fake, null)).status, 401);
+      assert.strictEqual((await put(url(ALEX), fake, 'short')).status, 401);
+      let got = await (await fetch(`${base}/crews/${code}/members.json`)).json();
+      assert.strictEqual(got[ALEX.id].roam, 0);
+      assert.ok(!JSON.stringify(got).includes(ALEX.secret), 'the secret is never sent back');
+      await C.leave(fetch, base, code, DIMI);
+      got = await C.pull(fetch, base, code);
+      assert.deepStrictEqual(Object.values(got).map((m) => m.name), ['Alex']);
+    });
+    await test('server: keeps only the fields of a member, cut short, with its own clock', async () => {
+      const junk = { ...C.emptyMember('A'.repeat(100), T0), updated: 1, extra: 'x'.repeat(5000), now: { mode: 'roam',
+        district: 'Coal Harbor', pos: [1, 2, 3] }, best: { '__proto__': { s: 1 }, '1|1|0': { s: 5, n: 'T', z: 1 } } };
+      assert.strictEqual((await put(url(EVE), JSON.stringify(junk), EVE.secret)).status, 200);
+      const m = (await (await fetch(`${base}/crews/${code}/members.json`)).json())[EVE.id];
+      assert.deepStrictEqual(Object.keys(m).sort(), ['age', 'best', 'claimed', 'day', 'name', 'now', 'races', 'roam', 'updated', 'v']);
+      assert.strictEqual(m.name.length, 24);
+      assert.deepStrictEqual(m.now, { mode: 'roam', district: 'Coal Harbor' });
+      assert.deepStrictEqual(Object.keys(m.best), ['1|1|0']);
+      assert.ok(Math.abs(m.updated - Date.now()) < 5000, 'updated is the server\'s time, not the member\'s');
+      assert.ok(m.age >= 0 && m.age < 5000);
+    });
+    await test('server: refuses bad codes, ids, members, bodies and lengths', async () => {
+      assert.strictEqual((await put(`${base}/crews/bad/members/A.json`, '{}')).status, 404);
+      assert.strictEqual((await put(`${base}/crews/${code}/members/a.b.json`, '{}')).status, 404);
+      assert.strictEqual((await put(url(ALEX), '{"name":"A"}')).status, 400);
+      assert.strictEqual((await put(url(ALEX), '{"v":1,"name":"A","updated":"x"}')).status, 400);
+      assert.strictEqual((await put(url(ALEX), '['.repeat(5000))).status, 400);
+      assert.strictEqual((await put(url(ALEX), 'x'.repeat(9000))).status, 413);
+      assert.strictEqual((await fetch(`${base}/crews.json`)).status, 404);
+      const neg = await raw(base, `PUT /crews/${code}/members/${ALEX.id}.json HTTP/1.1\r\nHost: x\r\n`
+        + `X-Crew-Secret: ${ALEX.secret}\r\nContent-Length: -1\r\n\r\n{}`);
+      assert.match(neg.got, /^HTTP\/1\.[01] 411/);
+    });
+    await test('server: one name per crew, first come first served', async () => {
+      const c2 = 'NAME-0001';
+      await C.push(fetch, base, c2, ALEX, C.emptyMember('Nikolas', Date.now()));
+      for (const n of ['nikolas', 'NikoIas', 'Nikolаs', 'Niko_las']) {
+        await assert.rejects(C.push(fetch, base, c2, EVE, C.emptyMember(n, Date.now())), (e) => e.nameTaken === true, n);
+      }
+      await C.push(fetch, base, c2, ALEX, { ...C.emptyMember('Nikolas', Date.now()), roam: 5 });   // the holder: fine
+      let got = await C.pull(fetch, base, c2);
+      assert.deepStrictEqual(Object.values(got).map((m) => [m.name, m.claimed, m.roam]), [['Nikolas', true, 5]]);
+      await C.leave(fetch, base, c2, ALEX);
+      await C.push(fetch, base, c2, EVE, C.emptyMember('nikolas', Date.now()));                  // freed by leaving
+      got = await C.pull(fetch, base, c2);
+      assert.deepStrictEqual(Object.values(got).map((m) => m.name), ['nikolas']);
+    });
+    await test('server: a client that says nothing is cut off', async () => {
+      const r = await raw(base, '', 4000);
+      assert.ok(r.closedAfter !== null && r.closedAfter < 3000, `closed after ${r.closedAfter} ms`);
+      const half = await raw(base, `PUT /crews/${code}/members/${ALEX.id}.json HTTP/1.1\r\nHost: x\r\n`
+        + `X-Crew-Secret: ${ALEX.secret}\r\nContent-Length: 500\r\n\r\n{`, 4000);
+      assert.ok(half.closedAfter !== null && half.closedAfter < 3000, `closed after ${half.closedAfter} ms`);
+    });
+  } finally {
+    await stop(proc);
+  }
+
+  const legacy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crew-')), 'crews.json');
+  fs.writeFileSync(legacy, JSON.stringify({ 'LEGA-CY00': { Nikolas: { v: 1, name: 'Nikolas', updated: Date.now() } } }));
+  ({ proc, base } = await startServer(['--file', legacy, '--name-hold-days', '0.00002']));
+  try {
+    await test('server: a name is freed after its holder stops playing; an entry of the first format holds none', async () => {
+      await C.push(fetch, base, 'LEGA-CY00', DIMI, C.emptyMember('Nikolas', Date.now()));
+      assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, 'LEGA-CY00')), [DIMI.id]);
+      await C.push(fetch, base, 'HOLD-0001', ALEX, C.emptyMember('Alex', Date.now()));
+      await assert.rejects(C.push(fetch, base, 'HOLD-0001', EVE, C.emptyMember('alex', Date.now())), (e) => e.nameTaken);
+      await new Promise((r) => setTimeout(r, 2000));
+      await C.push(fetch, base, 'HOLD-0001', EVE, C.emptyMember('alex', Date.now()));
+      assert.deepStrictEqual(Object.keys(await C.pull(fetch, base, 'HOLD-0001')), [EVE.id]);
+      await assert.rejects(C.push(fetch, base, 'HOLD-0001', ALEX, C.emptyMember('Alex', Date.now())), (e) => e.nameTaken);
+    });
+  } finally {
+    await stop(proc);
+    fs.rmSync(path.dirname(legacy), { recursive: true, force: true });
+  }
+
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crew-')), 'crews.json');
+  ({ proc, base } = await startServer(['--file', file]));
+  const team = Array.from({ length: 17 }, () => C.newIdentity());
+  try {
+    await test('server: a crew holds 16 members', async () => {
+      for (let i = 0; i < 16; i++) {
+        const r = await put(`${base}/crews/7K2Q-M9XD/members/${team[i].id}.json`,
+          JSON.stringify(C.emptyMember(`P${i}`, Date.now())), team[i].secret);
+        assert.strictEqual(r.status, 200);
+      }
+      const r = await put(`${base}/crews/7K2Q-M9XD/members/${team[16].id}.json`,
+        JSON.stringify(C.emptyMember('P16', Date.now())), team[16].secret);
+      assert.strictEqual(r.status, 409);
+    });
+    await test('server: one address makes at most 10 crews an hour', async () => {
+      const codes = [];
+      for (let i = 0; i < 11; i++) {
+        codes.push((await put(`${base}/crews/NEW${i}-AAAA/members/${ALEX.id}.json`.replace(/NEW(\d+)/, (_, n) =>
+          `N${String(n).padStart(3, '0')}`), JSON.stringify(C.emptyMember('A', Date.now())))).status);
+      }
+      // the crew of the test above was this address's first: 9 more, then no
+      assert.deepStrictEqual(codes, [...Array(9).fill(200), 429, 429]);
+    });
+    await test('server: too many requests from one address get 429', async () => {
+      const codes = await Promise.all(Array.from({ length: 60 }, () => fetch(`${base}/`).then((r) => r.status)));
+      assert.ok(codes.includes(429), 'some refused');
+      assert.ok(codes.includes(200), 'some served');
+    });
+  } finally {
+    await stop(proc);
+  }
+  ({ proc, base } = await startServer(['--file', file]));
+  try {
+    await test('server: after a restart the crews and their owners are still there; the file is private', async () => {
+      const got = await C.pull(fetch, base, '7K2Q-M9XD');
+      assert.strictEqual(Object.keys(got).length, 16);
+      const r = await put(`${base}/crews/7K2Q-M9XD/members/${team[0].id}.json`,
+        JSON.stringify(C.emptyMember('Thief', Date.now())), EVE.secret);
+      assert.strictEqual(r.status, 403);
+      assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+      assert.ok(!fs.readFileSync(file, 'utf8').includes(team[0].secret), 'the file keeps hashes, not secrets');
+    });
+  } finally {
+    await stop(proc);
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  }
+  console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
+})();

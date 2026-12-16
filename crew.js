@@ -1,0 +1,273 @@
+// Crew: the shared scoreboard of a group of players who entered the same crew code.
+// Pure logic and a tiny REST client, no extension APIs: used by background.js, content.js and the Node tests.
+//
+// Storage layout (served by server/crew_server.py, which anyone can host for free):
+//   GET    {server}/crews/{code}/members.json        -> { id: Member, ... } or null
+//   PUT    {server}/crews/{code}/members/{id}.json   <- Member, with the header X-Crew-Secret
+//   DELETE {server}/crews/{code}/members/{id}.json   (leave the crew), with the header X-Crew-Secret
+// A Member holds only scores, never positions on the map (the site's rules: no radar or map of other players):
+//   { v, name, day, updated, races, roam, now: {...}, best: { trackKey: { n, l, s, c, t } } }
+(function (root) {
+  'use strict';
+
+  const ONLINE_MS = 45000;          // a member not heard from for this long is offline
+  const DAY_CUTOFF_H = 6;           // an evening runs until 06:00 local time
+  const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';   // Crockford base32: no I, L, O, U
+  const KINDS = new Set(['circuit', 'sprint', 'drag', 'drift', 'streetx', 'url']);
+
+  const codeOk = (c) => /^[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(c || '');
+  function normCode(c) {
+    const s = String(c || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/[IL]/g, '1').replace(/O/g, '0');
+    return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4)}` : '';
+  }
+  function newCode(rand = Math.random) {
+    let s = '';
+    for (let i = 0; i < 8; i++) s += CODE_ALPHABET[Math.floor(rand() * 32)];
+    return `${s.slice(0, 4)}-${s.slice(4)}`;
+  }
+  // Who this player is on the crew server: a random id (the key of their entry) and a random secret that only
+  // their extension knows. The server lets only that secret change or delete the entry. Made once per player and
+  // kept in chrome.storage.sync, so the same player keeps the same entry on all their computers.
+  const ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+  function randomToken(n, bytes) {
+    const b = bytes || globalThis.crypto.getRandomValues(new Uint8Array(n));
+    let s = '';
+    for (let i = 0; i < n; i++) s += ID_ALPHABET[b[i] & 63];
+    return s;
+  }
+  // One name per crew, first come first served; the crew server decides. Two names are the same when they differ
+  // only in case, accents, spaces or symbols, or in letters that look alike. server/crew_server.py has the same rule.
+  const LOOKS = 'αβγεζηικμνοπρτυχωςавекмнорстухіјѕһԁӏi10';
+  const LIKE = 'abyezhlkmnonptyxwσabekmhopctyxljshdlllo';
+  const SAME = new Map([...LOOKS].map((c, i) => [c, LIKE[i]]).concat([['ß', 'ss']]));
+  function nameKey(name) {
+    const raw = String(name || '');
+    const s = [...raw.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()].map((c) => SAME.get(c) || c).join('');
+    return s.replace(/[^\p{L}\p{N}]/gu, '') || raw.trim().toLowerCase();
+  }
+  // The other member of the crew that holds this name, or null.
+  function nameHolder(members, name, myId) {
+    const k = nameKey(name);
+    for (const [id, m] of Object.entries(members || {})) {
+      if (id !== myId && m && m.claimed === true && nameKey(m.name) === k) return m;
+    }
+    return null;
+  }
+  const newIdentity = () => ({ id: randomToken(16), secret: randomToken(43) });
+  const identityOk = (x) => !!x && /^[A-Za-z0-9_-]{16}$/.test(x.id || '') && /^[A-Za-z0-9_-]{43}$/.test(x.secret || '');
+
+  // The evening a moment belongs to, as YYYY-MM-DD in local time (before 06:00 counts as the day before).
+  function sessionDay(ms) {
+    const d = new Date(ms - DAY_CUTOFF_H * 3600 * 1000);
+    const p = (x) => String(x).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  // What the player is doing now, from one car message. started: wall ms when the current event started.
+  function nowFromCar(m, started) {
+    const st = (m && m.state) || {}, r = (m && m.race) || {};
+    if (st.race && KINDS.has(r.kind)) {
+      return { mode: 'race', kind: r.kind, track: m.track || 0, name: r.name || '', laps: r.laps || 0,
+               lap: r.lap || 0, score: r.driftScore || 0, finished: !!st.finished, network: !!st.network,
+               started: started || 0 };
+    }
+    if (st.roam && m.car) return { mode: 'roam', district: m.district || '' };
+    return { mode: 'idle' };
+  }
+
+  function emptyMember(name, ms) {
+    return { v: 1, name, day: sessionDay(ms), updated: ms, races: 0, roam: 0, now: { mode: 'idle' }, best: {} };
+  }
+
+  // Fold one tracker event into the member's evening. Returns true when something changed.
+  function applyEvent(member, ev, ms) {
+    const day = sessionDay(ms);
+    if (member.day !== day) Object.assign(member, { day, races: 0, roam: 0, best: {} });
+    if (ev.type === 'race-end' && ev.summary && ev.summary.finished) {
+      const s = ev.summary;
+      member.races++;
+      const key = `${s.track}|${s.laps}|${s.reverse ? 1 : 0}`;
+      const drift = s.kind === 'drift';
+      const old = member.best[key];
+      const better = !old || (drift ? s.score > old.s : s.time < old.s);
+      if (better) member.best[key] = { n: s.name, l: s.laps, k: s.kind, s: drift ? s.score : s.time,
+                                       c: s.carName || s.car, t: ms };
+      return true;
+    }
+    if (ev.type === 'roam-drift' && ev.points > (member.roam || 0)) { member.roam = ev.points; return true; }
+    return false;
+  }
+
+  // Two players are in the same race when both are in an online event on the same track and laps that started
+  // within this many ms of each other. Their scores stay hidden from each other until both finish.
+  const SAME_RACE_MS = 60000;
+  function sameRace(a, b) {
+    return a && b && a.mode === 'race' && b.mode === 'race' && a.network && b.network && a.track === b.track
+      && a.laps === b.laps && Math.abs((a.started || 0) - (b.started || 0)) < SAME_RACE_MS;
+  }
+
+  // The board to show: who is playing now, and the evening's bests per track and in free roam.
+  function buildBoard(members, meKey, myNow, ms) {
+    const day = sessionDay(ms);
+    const list = Object.entries(cleanMembers(members)).map(([key, m]) => ({ key, ...m }));
+    const online = list.filter((m) => m.key === meKey || ms - (m.updated || 0) < ONLINE_MS);
+    const order = { race: 0, roam: 1, idle: 2 };
+    const playing = online.map((m) => {
+      const me = m.key === meKey;
+      const now = me && myNow ? myNow : (m.now || { mode: 'idle' });
+      const hide = !me && sameRace(myNow, now) && !(myNow.finished && now.finished);
+      return { name: m.name, me, mode: now.mode, kind: now.kind || '', track: now.name || now.district || '',
+               lap: now.lap || 0, laps: now.laps || 0, score: now.mode === 'race' && !hide ? now.score : null,
+               same: hide, finished: !!now.finished };
+    }).sort((a, b) => (order[a.mode] - order[b.mode]) || (a.me ? -1 : b.me ? 1 : 0) || a.name.localeCompare(b.name));
+
+    const tracks = new Map();
+    let roam = [];
+    for (const m of list) {
+      if (m.day !== day) continue;
+      for (const [key, b] of Object.entries(m.best || {})) {
+        if (!tracks.has(key)) tracks.set(key, { key, name: b.n, laps: b.l, kind: b.k, last: 0, rows: [] });
+        const t = tracks.get(key);
+        t.rows.push({ name: m.name, me: m.key === meKey, v: b.s, car: b.c });
+        t.last = Math.max(t.last, b.t || 0);
+      }
+      if (m.roam > 0) roam.push({ name: m.name, me: m.key === meKey, v: m.roam });
+    }
+    const tonight = [...tracks.values()].map((t) => {
+      t.rows.sort((a, b) => (t.kind === 'drift' ? b.v - a.v : a.v - b.v));
+      return t;
+    }).sort((a, b) => b.last - a.last);
+    roam.sort((a, b) => b.v - a.v);
+    return { day, online: playing.length, playing, tonight, roam };
+  }
+
+  // What goes to the Drift Scoreboard widget: only what its crew board shows (names, tracks, laps, scores). No crew
+  // code, no server, no times, no keys. A score hidden in the same race is already null in the board.
+  const WIDGET_MSG = 'nfsu2crew';
+  function forWidget(board, meRacing, error) {
+    const s = (x, max = 40) => String(x == null ? '' : x).slice(0, max);
+    const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+    const row = (r) => ({ name: s(r.name, 24), v: num(r.v), me: !!r.me });
+    return {
+      [WIDGET_MSG]: 1, v: 1, error: !!error, meRacing: !!meRacing,
+      board: !board ? null : {
+        online: num(board.online),
+        playing: board.playing.slice(0, 6).map((p) => ({
+          name: s(p.name, 24), me: !!p.me, mode: s(p.mode, 8), kind: s(p.kind, 10), track: s(p.track),
+          lap: num(p.lap), laps: num(p.laps), score: p.score == null ? null : num(p.score), same: !!p.same,
+          finished: !!p.finished })),
+        tonight: board.tonight.slice(0, 4).map((t) => ({ name: s(t.name), laps: num(t.laps), kind: s(t.kind, 10),
+                                                          rows: t.rows.slice(0, 3).map(row) })),
+        roam: board.roam.slice(0, 3).map(row),
+      },
+    };
+  }
+
+  // What other people wrote is checked field by field before anything uses it: a member is rebuilt from known
+  // fields only, strings are cut short and numbers must be numbers. Keys like __proto__ are dropped.
+  const KEY_RE = /^[A-Za-z0-9_-]{1,32}$/;
+  const BEST_RE = /^\d{1,7}\|\d{1,2}\|[01]$/;
+  const str = (x, n) => (typeof x === 'string' ? x.trim().slice(0, n) : '');
+  const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  const int = (x, hi) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(0, Math.round(x))) : 0);
+  function cleanNow(n) {
+    if (!n || typeof n !== 'object') return { mode: 'idle' };
+    if (n.mode === 'race') {
+      return { mode: 'race', kind: KINDS.has(n.kind) ? n.kind : 'drift', track: int(n.track, 1e7), name: str(n.name, 40),
+               laps: int(n.laps, 99), lap: int(n.lap, 99), score: int(n.score, 1e10), finished: n.finished === true,
+               network: n.network === true, started: int(n.started, 1e14) };
+    }
+    if (n.mode === 'roam') return { mode: 'roam', district: str(n.district, 40) };
+    return { mode: 'idle' };
+  }
+  function cleanMembers(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const key of Object.keys(raw)) {
+      const m = raw[key];
+      if (!KEY_RE.test(key) || !m || typeof m !== 'object' || !str(m.name, 24)) continue;
+      const best = {};
+      if (m.best && typeof m.best === 'object') {
+        for (const bk of Object.keys(m.best).slice(0, 40)) {
+          const b = m.best[bk];
+          if (!BEST_RE.test(bk) || !b || typeof b !== 'object' || typeof b.s !== 'number' || !Number.isFinite(b.s)) continue;
+          best[bk] = { n: str(b.n, 40), l: int(b.l, 99), k: KINDS.has(b.k) ? b.k : 'drift', s: Math.max(0, b.s),
+                       c: str(b.c, 40), t: int(b.t, 1e14) };
+        }
+      }
+      out[key] = { name: str(m.name, 24), claimed: m.claimed === true, day: str(m.day, 10), updated: int(m.updated, 1e14),
+                   races: int(m.races, 1e5), roam: int(m.roam, 1e10), now: cleanNow(m.now), best };
+    }
+    return out;
+  }
+  // The crew server says how long ago it heard from each member ("age"), by its own clock. Times are moved to this
+  // computer's clock with it, so a wrong clock on either side does not make a member look offline.
+  function toLocalClock(members, localNow) {
+    for (const key of Object.keys(members)) {
+      const m = members[key];
+      if (!m || typeof m !== 'object' || typeof m.age !== 'number' || typeof m.updated !== 'number') continue;
+      const off = localNow - (m.updated + m.age);
+      m.updated += off;
+      if (m.now && typeof m.now.started === 'number' && m.now.started) m.now.started += off;
+      for (const b of Object.values(m.best && typeof m.best === 'object' ? m.best : {})) {
+        if (b && typeof b.t === 'number' && b.t) b.t += off;
+      }
+    }
+    return members;
+  }
+
+  // REST client. fetchFn is the browser's fetch (or Node's).
+  const base = (server) => String(server || '').replace(/\/+$/, '');
+  const memberUrl = (server, code, id) =>
+    `${base(server)}/crews/${encodeURIComponent(code)}/members/${encodeURIComponent(id)}.json`;
+  const TIMEOUT_MS = 8000;
+  const opts = (o) => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+    ? { ...o, signal: AbortSignal.timeout(TIMEOUT_MS) } : o);
+  async function pull(fetchFn, server, code) {
+    const res = await fetchFn(`${base(server)}/crews/${encodeURIComponent(code)}/members.json`,
+      opts({ cache: 'no-store', credentials: 'omit' }));
+    if (!res.ok) throw new Error(`crew pull ${res.status}`);
+    const raw = await res.json();
+    return cleanMembers(toLocalClock(raw && typeof raw === 'object' ? raw : {}, Date.now()));
+  }
+  async function push(fetchFn, server, code, who, member) {
+    const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'PUT', credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'X-Crew-Secret': who.secret }, body: JSON.stringify(member) }));
+    if (res.status === 403) throw new Error('crew push 403: η θέση σου στην crew ανήκει σε άλλον');
+    if (res.status === 409) {
+      const why = await res.json().then((j) => j && j.error, () => '');
+      if (why === 'name taken') {
+        const e = new Error(`το όνομα «${member.name}» το έχει ήδη άλλος στην crew: διάλεξε άλλο στις ρυθμίσεις`);
+        e.nameTaken = true;
+        throw e;
+      }
+      throw new Error(why === 'the crew is full' ? 'η crew είναι γεμάτη (16 μέλη)' : 'crew push 409');
+    }
+    if (!res.ok) throw new Error(`crew push ${res.status}`);
+    // The server answers with the crew as it is now, which saves a pull.
+    const body = await res.json().catch(() => null);
+    return body && obj(body.members) ? cleanMembers(toLocalClock(body.members, Date.now())) : null;
+  }
+  // Leaving a crew deletes this player's entry from it.
+  async function leave(fetchFn, server, code, who) {
+    const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'DELETE', credentials: 'omit',
+      headers: { 'X-Crew-Secret': who.secret } }));
+    if (!res.ok && res.status !== 404) throw new Error(`crew leave ${res.status}`);
+    return true;
+  }
+  // http only to this computer: anywhere else the crew code and the secret would cross the internet in clear.
+  function serverOk(url) {
+    let u;
+    try { u = new URL(url); } catch (_) { return false; }
+    if (u.username || u.password || u.search || u.hash) return false;
+    return u.protocol === 'https:'
+      || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
+  }
+
+  const api = { ONLINE_MS, SAME_RACE_MS, codeOk, normCode, newCode, nameKey, nameHolder, newIdentity, identityOk,
+                randomToken, sessionDay,
+                nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
+                serverOk, forWidget, WIDGET_MSG };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.NFSU2Crew = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

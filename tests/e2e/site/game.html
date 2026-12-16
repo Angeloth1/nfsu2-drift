@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- A stand-in for the game's page: answers 'car-on' like feeds.txt says and posts car messages of an online
+     drift race (City Lights, 3 laps). Used by tests/e2e/run.js only. -->
+<html><head><meta charset="utf-8"><title>fake nfsu2</title>
+<style>html,body{margin:0;height:100%;background:#000}
+#stage{position:fixed;inset:0;background:#000 url(bg.png) center/cover}
+#ext-overlay,#widget-layer{position:absolute;inset:0;pointer-events:none}</style></head>
+<body><div id="stage">
+  <div id="widget-layer"><iframe sandbox="allow-scripts" src="widget-frame.html"
+    style="position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent"></iframe></div>
+  <div id="ext-overlay"></div>
+</div>
+<script>
+let on = false, t = 0, t0 = 0, score = 0;
+const banks = [[3, 58151], [6, 18284], [9, 58647], [12, 30519], [15, 50177]];
+window.addEventListener('message', (e) => {
+  if (e.source !== window || !e.data || e.data.nfsu2 !== 'car-on') return;
+  window.postMessage({ nfsu2: 'feed-ready', v: 1, feeds: ['view', 'car', 'audio'], canvas: 'game', overlay: 'ext-overlay' }, location.origin);
+  window.postMessage({ nfsu2: 'car-info', v: 1, carModel: 'SKYLINE', name: 'Nissan Skyline' }, location.origin);
+  if (!on) t0 = performance.now();
+  on = true;
+});
+setInterval(() => {
+  if (!on) return;
+  t = (performance.now() - t0) / 1000;   // by the clock: a background tab's timers are slowed down
+  while (banks.length && banks[0][0] <= t) score += banks.shift()[1];
+  const countdown = t < 1;
+  window.postMessage({ nfsu2: 'car', v: 1, frame: Math.round(t * 60), time: t, dt: 1 / 30, car: true, carModel: 'SKYLINE',
+    speed: 30, slipAngle: 0.4, track: 4105, district: '',
+    state: { world: true, race: true, roam: false, driving: !countdown, countdown, finished: false, menu: false,
+             network: true, replay: false, hudHidden: false },
+    race: { kind: 'drift', name: 'City Lights', reverse: false, lap: 2, laps: 3, position: 2, racers: 4,
+            raceTime: t, driftScore: score, driftPending: t > 16 ? 23400 : 0, driftMultiplier: t > 16 ? 4 : 0 },
+    events: { resets: 0, impacts: 0, impactDv: 0, impactWith: 'none', raceFinishes: 0, finishTime: 0, finishPlace: 0 } },
+    location.origin);
+}, 33);
+</script></body></html>

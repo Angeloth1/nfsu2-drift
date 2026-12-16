@@ -1,0 +1,107 @@
+const { DEFAULTS, CREW_SERVER } = globalThis.NFSU2Config;
+const Crew = globalThis.NFSU2Crew;
+const $ = (id) => document.getElementById(id);
+// Whether another player of the crew already has this name (one name per crew, first come first served).
+async function nameHolder(server, code, name) {
+  try {
+    const who = await chrome.runtime.sendMessage({ type: 'nfsu2-identity' });
+    return Crew.nameHolder(await Crew.pull(fetch, server, code), name, who && who.id);
+  } catch (_) {
+    return null;      // the server does not answer now: the Live log will say so
+  }
+}
+function say(t, err) { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; }
+
+chrome.storage.sync.get(DEFAULTS).then((cfg) => {
+  if (!cfg.crewServer) cfg.crewServer = CREW_SERVER;
+  for (const [k, v] of Object.entries(cfg)) {
+    const el = $(k);
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+  }
+  $('welcome').hidden = !!cfg.name;
+  $('serverBox').open = !cfg.crewServer;
+});
+
+function read() {
+  const cfg = {};
+  for (const k of Object.keys(DEFAULTS)) {
+    const el = $(k);
+    if (!el) continue;
+    cfg[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value.trim();
+  }
+  return cfg;
+}
+
+$('newCrew').addEventListener('click', () => {
+  if ($('crewCode').value && !confirm('Να φτιαχτεί νέα crew; Ο παλιός κωδικός φεύγει από τις ρυθμίσεις.')) return;
+  const a = new Uint32Array(8);
+  crypto.getRandomValues(a);
+  let i = 0;
+  $('crewCode').value = Crew.newCode(() => a[i++] / 2 ** 32);
+  say('Νέος κωδικός. Πάτα Αποθήκευση και δώσ\' τον στην crew.');
+});
+
+$('copyCrew').addEventListener('click', async () => {
+  const code = Crew.normCode($('crewCode').value);
+  if (!code) { say('Δεν υπάρχει κωδικός.', true); return; }
+  await navigator.clipboard.writeText(code);
+  say(`Αντιγράφηκε: ${code}`);
+});
+
+$('save').addEventListener('click', async () => {
+  const cfg = read();
+  if (!cfg.name) { say('Γράψε το όνομά σου στο παιχνίδι.', true); return; }
+  if (cfg.crewCode) {
+    const code = Crew.normCode(cfg.crewCode);
+    if (!code) { say('Ο κωδικός crew είναι 8 γράμματα ή αριθμοί, π.χ. 7K2Q-M9XD.', true); return; }
+    cfg.crewCode = code;
+    $('crewCode').value = code;
+  }
+  if (cfg.crewCode && !cfg.crewServer && !CREW_SERVER) {
+    $('serverBox').open = true;
+    $('crewServer').focus();
+    say('Λείπει ο server της crew: γράψε τη διεύθυνσή του στο «Server της crew».', true);
+    return;
+  }
+  if (cfg.crewServer) {
+    let origin;
+    try { origin = new URL(cfg.crewServer).origin; } catch (_) { say('Η διεύθυνση του server δεν είναι σωστή.', true); return; }
+    if (!Crew.serverOk(cfg.crewServer)) {
+      say('Ο server πρέπει να ξεκινά με https:// (http μόνο για δοκιμή στον ίδιο υπολογιστή, 127.0.0.1).', true);
+      return;
+    }
+    // Host access for the crew server is asked for here, on the click, only for that address.
+    const ok = await chrome.permissions.request({ origins: [origin + '/*'] });
+    if (!ok) { say('Χωρίς την άδεια ο Chrome δεν αφήνει την επέκταση να μιλήσει με τον server της crew.', true); return; }
+  }
+  if (cfg.crewCode && (cfg.crewServer || CREW_SERVER)) {
+    say('Ελέγχω το όνομα στην crew…');
+    const holder = await nameHolder(cfg.crewServer || CREW_SERVER, cfg.crewCode, cfg.name);
+    if (holder) {
+      say(`Το όνομα «${cfg.name}» το έχει ήδη ο «${holder.name}» στην crew ${cfg.crewCode}: κάθε όνομα μία φορά. `
+        + 'Γράψε το δικό σου όνομα στο παιχνίδι.', true);
+      return;
+    }
+  }
+  if (cfg.crewServer === CREW_SERVER) cfg.crewServer = '';
+  if (cfg.webhook && !/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+/.test(cfg.webhook)) {
+    say('Το webhook δεν μοιάζει με webhook του Discord.', true);
+    return;
+  }
+  if (cfg.userId && !/^\d{15,22}$/.test(cfg.userId)) { say('Το Discord ID είναι μόνο ψηφία.', true); return; }
+  cfg.crewScale = Math.min(160, Math.max(60, cfg.crewScale || 100));
+  await chrome.storage.sync.set(cfg);
+  await chrome.runtime.sendMessage({ type: 'nfsu2-saved' }).catch(() => {});
+  $('welcome').hidden = true;
+  say(cfg.crewCode && (cfg.crewServer || CREW_SERVER)
+    ? `Αποθηκεύτηκε. Μπήκες στην crew ${cfg.crewCode}. Ξαναφόρτωσε τη σελίδα του παιχνιδιού αν ήταν ανοιχτή.`
+    : 'Αποθηκεύτηκε. Ξαναφόρτωσε τη σελίδα του παιχνιδιού αν ήταν ανοιχτή.');
+});
+
+$('test').addEventListener('click', async () => {
+  await chrome.storage.sync.set(read());
+  say('Στέλνω…');
+  const r = await chrome.runtime.sendMessage({ type: 'nfsu2-test' });
+  say(r && r.ok ? 'Στάλθηκε, κοίτα το κανάλι.' : `Δεν στάλθηκε (${(r && (r.error || r.status)) || 'σφάλμα'}).`, !(r && r.ok));
+});

@@ -1,0 +1,11 @@
+# built by tools/build.py; the zips go into GitHub Releases
+dist/
+# the crew server's data
+server/crews.json
+server/crews.json.tmp
+# telemetry exports from the game
+*.jsonl
+__pycache__/
+node_modules/
+.DS_Store
+.wrangler/

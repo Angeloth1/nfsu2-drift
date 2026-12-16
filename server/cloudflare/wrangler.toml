@@ -1,0 +1,18 @@
+# The NFSU2 crew server on Cloudflare Workers (Free plan). Deploy: npx wrangler login, then npx wrangler deploy.
+name = "nfsu2-crew"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "CREWS"
+class_name = "CrewRoom"
+
+[[durable_objects.bindings]]
+name = "GATES"
+class_name = "Gate"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CrewRoom", "Gate"]
