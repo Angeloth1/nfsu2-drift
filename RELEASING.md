@@ -24,8 +24,10 @@ push στο pre-release
 2. Ανέβασε την έκδοση στο `manifest.json` (π.χ. `0.6.1`). Γράψε στο `release-notes/0.6.1.md` τι άλλαξε και τι να
    δοκιμάσει ο tester. Το ίδιο κείμενο μπαίνει στο issue του tester και στο release.
 3. Κάνε `git push`. Στο GitHub, στην καρτέλα Actions → pre-release, βλέπεις κάθε βήμα.
-4. Ο tester παίρνει ειδοποίηση από το issue. Κατεβάζει το test build, που μιλάει μόνο με τον test server, και γράφει
-   `/ok` ή `/fail …`.
+4. Ο tester στο GitHub (στο `TESTERS`, π.χ. εσύ) παίρνει ειδοποίηση από το issue. Τα links του test build είναι
+   δημόσια: τα στέλνεις στους testers του παιχνιδιού, που δεν χρειάζονται GitHub. Το build μιλάει μόνο με τον test
+   server, και τα Live log των testers τα βλέπεις στη σελίδα admin του test server. Όταν τελειώσει ο έλεγχος, γράφεις
+   στο issue `/ok` ή `/fail …`.
 5. Με το `/ok` ανοίγει μόνο του το pull request «Release 0.6.1». Το ελέγχεις και κάνεις merge.
 6. Το merge τρέχει το `release`: ο server ανεβαίνει στο Cloudflare και το release 0.6.1 βγαίνει στο GitHub με τα zip.
 
@@ -60,7 +62,7 @@ commit δεν μετράει.
    gh secret set CLOUDFLARE_API_TOKEN
    gh secret set CLOUDFLARE_ACCOUNT_ID
    gh secret set PRIVATE_WORDS          # λέξεις που δεν πρέπει να βγουν ποτέ στο repo, χωρισμένες με κόμμα
-   gh variable set TESTERS --body "github-όνομα-tester1,github-όνομα-tester2"
+   gh variable set TESTERS --body "Angeloth1"     # όσοι εγκρίνουν στο GitHub, χωρισμένοι με κόμμα
    ```
 3. **Να ανοίγουν τα Actions pull request:**
    ```
