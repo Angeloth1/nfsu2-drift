@@ -43,6 +43,7 @@ $('login').addEventListener('submit', async (e) => {
   try {
     key = (await Crew.deriveLogin($('adminName').value.trim(), $('adminPassword').value)).secret;
     await showCrews();
+    await showFeedback();
     $('adminPassword').value = '';
     $('login').hidden = true;
     $('main').hidden = false;
@@ -68,6 +69,7 @@ async function refresh() {
   try {
     await showCrews();
     if (code) await showCrew(code);
+    await showFeedback();
     say('');
   } catch (err) {
     say(err instanceof Refused ? err.message : `Δεν απαντάει ο server (${err.message}).`, true);
@@ -136,6 +138,25 @@ async function showCrew(c) {
     body.appendChild(tr);
   }
   showLines();
+}
+
+// Why players pressed the nuke, newest first. A server older than 0.8 has none to show.
+async function showFeedback() {
+  let list = null;
+  try {
+    list = await api('/admin/feedback.json');
+  } catch (err) {
+    if (err instanceof Refused) throw err;
+  }
+  const box = $('feedback');
+  box.replaceChildren();
+  if (!Array.isArray(list)) { box.appendChild(h('div', 'Αυτός ο server δεν κρατάει feedback (παλιότερη έκδοση).', 'muted')); return; }
+  if (!list.length) { box.appendChild(h('div', 'Κανένα ακόμα.', 'muted')); return; }
+  for (const f of list) {
+    const item = h('div', null, 'fb');
+    item.append(h('div', `${ago(f.age)} · ${day(f.age)}${f.v ? ' · έκδοση ' + f.v : ''}`, 'muted'), h('div', f.text, 'text'));
+    box.appendChild(item);
+  }
 }
 
 function showLines() {

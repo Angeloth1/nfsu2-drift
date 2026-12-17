@@ -17,8 +17,8 @@ function extensionCopy() {
   const dir = path.join(tmp, 'ext');
   fs.mkdirSync(dir);
   for (const f of ['manifest.json', 'config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js',
-                   'format.js', 'sample.js', 'ext.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html',
-                   'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+                   'format.js', 'sample.js', 'ext.js', 'options.html', 'options.js', 'nuke.js', 'log.html', 'log.js',
+                   'admin.html', 'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
   // The settings a player would type in the options page, and access to the local crew server. That server is also
   // the one this build has in it (tools/build.py --crew-server), and the saved address is the same one with a '/' at
   // the end: it must count as the build's own server, not as one of the player's (a tester's test build went to the
@@ -352,15 +352,18 @@ function chrome() {
     console.log('ok   the extension\'s board pages with a click on «1/2 ▸»');
 
     // The Live log goes with the updates to the crew server, where only the admin reads it: through the admin page.
-    let mine = [];
+    // The entry that left for the login took its Live log with it: what is there came under the login's id.
+    let mine = [], logIds = [];
     for (let i = 0; i < 25 && !mine.some((x) => /μετακινήθηκε/.test(x)); i++) {
       await sleep(1000);
       const logs = await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/logs.json`,
         { headers: { 'X-Admin-Key': ADMIN_KEY } })).json();
-      mine = Object.values(logs).filter((l) => l.name === 'Alex').flatMap((l) => l.lines.map(([, x]) => x));
+      logIds = Object.keys(logs).filter((k) => logs[k].name === 'Alex');
+      mine = logIds.flatMap((k) => logs[k].lines.map(([, x]) => x));
     }
-    assert.ok(mine.some((x) => /Crew online: .*Alex/.test(x)), 'the log reached the server: ' + mine.join(' | '));
+    assert.ok(mine.some((x) => /βγήκες, η εγγραφή σου σβήστηκε/.test(x)), 'the log reached the server: ' + mine.join(' | '));
     assert.ok(mine.some((x) => /μετακινήθηκε/.test(x)), 'and keeps coming');
+    assert.deepStrictEqual(logIds, [login.id], 'the log of the entry that left went with it');
     const adm = await cdp('Target.createTarget', { url: `chrome-extension://${id}/admin.html` });
     const as = await cdp('Target.attachToTarget', { targetId: adm.targetId, flatten: true });
     await sleep(1000);
@@ -387,6 +390,52 @@ function chrome() {
     const shot3 = await cdp('Page.captureScreenshot', { format: 'png' }, as.sessionId);
     fs.writeFileSync(out.replace(/\.png$/, '-admin.png'), Buffer.from(shot3.data, 'base64'));
     console.log('ok   the Live log reaches the server, and the admin page shows it after the admin logs in');
+
+    // The nuke. The game tab is closed first: this test build has Alex and the crew code as its defaults, so with the
+    // game open it would join again at once, as a new player. The options page asks for the detonation code; the
+    // background deletes Alex's entries and Live logs (the random identity's and the login's) and clears the browser;
+    // what is left of the page sends the feedback; the admin page has nothing left of Alex.
+    await cdp('Target.closeTarget', { targetId });
+    await inOptions("document.getElementById('nuke').click()");
+    const det = await inOptions("document.getElementById('nukeCode').textContent");
+    assert.match(det, /^[A-Z0-9]{3}-[A-Z0-9]{3}$/);
+    const typeCode = (text) => inOptions(`(() => { const i = document.getElementById('nukeInput'); i.value = ${JSON.stringify(text)};
+      i.dispatchEvent(new Event('input')); return document.getElementById('nukeGo').disabled; })()`);
+    assert.strictEqual(await typeCode('ABC-DEF'), true, 'a wrong code does not arm it');
+    const shot4 = await cdp('Page.captureScreenshot', { format: 'png' }, os2.sessionId);
+    fs.writeFileSync(out.replace(/\.png$/, '-nuke-confirm.png'), Buffer.from(shot4.data, 'base64'));
+    assert.strictEqual(await typeCode(det.toLowerCase().replace('-', ' ')), false, 'the code, typed loosely, arms it');
+    await inOptions("document.getElementById('nukeGo').click()");
+    let ruined = false;
+    for (let i = 0; i < 40 && !ruined; i++) { await sleep(250); ruined = await inOptions("!document.getElementById('aftermath').hidden"); }
+    assert.ok(ruined, 'the page is in ruins: ' + await inOptions("document.getElementById('nukeMsg').textContent"));
+    const left = await inOptions(`Promise.all([chrome.storage.sync.get(null), chrome.storage.local.get(null)])
+      .then(([s, l]) => Object.keys(s).concat(Object.keys(l)))`);
+    assert.deepStrictEqual(left, [], 'nothing left in this browser');
+    const gone = await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/members.json`)).json();
+    assert.ok(!Object.values(gone || {}).some((m) => m.name === 'Alex'), 'Alex is out of the crew');
+    const logsAfter = await (await fetch(`http://127.0.0.1:${CREW_PORT}/crews/${CODE}/logs.json`,
+      { headers: { 'X-Admin-Key': ADMIN_KEY } })).json();
+    assert.ok(!Object.values(logsAfter).some((l) => l.name === 'Alex'), 'and Alex\'s Live logs are gone');
+    assert.ok(Object.values(logsAfter).length > 0 || Object.values(gone || {}).length > 0, 'the others are still there');
+    await sleep(2600);                                              // the blast is over
+    const shot5 = await cdp('Page.captureScreenshot', { format: 'png' }, os2.sessionId);
+    fs.writeFileSync(out.replace(/\.png$/, '-nuke.png'), Buffer.from(shot5.data, 'base64'));
+    await inOptions("document.getElementById('why').value = 'Δοκιμή e2e: γιατί όχι'; document.getElementById('whySend').click()");
+    let thanks = '';
+    for (let i = 0; i < 20 && !/Ευχαριστούμε|err/.test(thanks); i++) {
+      await sleep(250);
+      thanks = await inOptions("document.getElementById('whyMsg').textContent + ' ' + document.getElementById('whyMsg').className");
+    }
+    assert.match(thanks, /Ευχαριστούμε/, thanks);
+    await inAdmin("document.getElementById('refresh').click()");
+    let fbText = '';
+    for (let i = 0; i < 20 && !/Δοκιμή e2e/.test(fbText); i++) { await sleep(250); fbText = await inAdmin("document.getElementById('feedback').innerText"); }
+    assert.match(fbText, /Δοκιμή e2e: γιατί όχι/, fbText);
+    const peopleAfter = await inAdmin("document.getElementById('people').innerText");
+    assert.doesNotMatch(peopleAfter, /Alex/, peopleAfter);
+    assert.match(peopleAfter, /Dimitris/);
+    console.log('ok   the nuke deletes the player from the server and the browser, and the feedback reaches the admin');
   } catch (e) {
     console.log('FAIL', e.stack);
     process.exitCode = 1;

@@ -28,6 +28,54 @@
   .actions { margin-top: 28px; display: flex; gap: 8px; }
   #msg { margin-top: 14px; color: #c8f088; min-height: 1.5em; }
   #msg.err { color: #ff7a7a; }
+  /* The Danger zone and the nuke (nuke.js) */
+  .danger { margin-top: 48px; border: 1px solid #5a2323; border-radius: 8px; padding: 2px 16px 16px; background: #1a1111; }
+  .danger h2 { border: 0; margin: 14px 0 4px; padding: 0; color: #ff8a7a; }
+  button.nuke { background: #b3261e; color: #fff; }
+  button.nuke:hover:not(:disabled) { background: #d93025; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  dialog#nukeBox { max-width: 580px; background: #161111; color: #eee; border: 1px solid #7a2a2a; border-radius: 10px;
+    padding: 18px 22px; }
+  dialog#nukeBox::backdrop { background: rgba(0, 0, 0, .75); }
+  #nukeBox h2 { border: 0; margin: 0 0 8px; padding: 0; font-size: 20px; color: #ff8a7a; }
+  #nukeBox ul { padding-left: 20px; margin: 4px 0 12px; } #nukeBox li { margin: 4px 0; }
+  #nukeBox .warn { color: #f0c060; }
+  #nukeBox p { margin: 8px 0 4px; }
+  .code { font: 700 22px/1 ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .14em; color: #ffb4a8;
+    background: #2a1414; border: 1px dashed #b3261e; padding: 6px 10px; border-radius: 6px; display: inline-block; margin-left: 6px; }
+  #nukeInput { font: 700 20px ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .14em; text-transform: uppercase; }
+  #nukeCount { font: 900 56px/1.1 system-ui, sans-serif; color: #ff5a3c; text-align: center; }
+  #nukeCount:empty { display: none; }
+  #nukeMsg, #whyMsg { margin-top: 12px; color: #c8f088; min-height: 1.2em; } #nukeMsg.err, #whyMsg.err { color: #ff7a7a; }
+  canvas.blast { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 10; }
+  body.shake { animation: shake .7s cubic-bezier(.36, .07, .19, .97) both; }
+  @keyframes shake {
+    10%, 90% { transform: translate(-2px, 1px); } 20%, 80% { transform: translate(5px, -3px); }
+    30%, 50%, 70% { transform: translate(-9px, 6px) rotate(-.6deg); } 40%, 60% { transform: translate(9px, -6px) rotate(.6deg); }
+  }
+  /* What is left after the nuke */
+  body.ruined { background: radial-gradient(ellipse at 50% 115%, #4a1c08 0%, #1d0d06 38%, #0b0908 72%) fixed; }
+  #ash { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #ash i { position: absolute; top: -12px; width: 3px; height: 3px; border-radius: 50%; background: #a39488;
+    animation: ash linear infinite; }
+  @keyframes ash { to { transform: translate(60px, 106vh) rotate(360deg); } }
+  .after-card { position: relative; margin-top: 24px; background: rgba(22, 15, 12, .88); border: 1px solid #3d2b22;
+    border-radius: 10px; padding: 18px 22px; }
+  .after-mark { font-size: 42px; line-height: 1; color: #ff7a3c; text-shadow: 0 0 20px rgba(255, 120, 40, .7); }
+  #aftermath h1 { font-size: 23px; margin: 10px 0 8px; }
+  textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; background: #1c1c1c; color: #eee; border: 1px solid #333;
+    border-radius: 6px; font: inherit; resize: vertical; }
+  .rubble-heap { position: relative; height: 150px; margin-top: 8px; }
+  .rubble { position: absolute; font-weight: 800; color: #5f5048; white-space: nowrap;
+    text-shadow: 0 1px 0 #000, 0 0 10px rgba(255, 90, 20, .25); }
+  .r1 { left: 1%; bottom: 16px; font-size: 34px; transform: rotate(-11deg); }
+  .r2 { left: 21%; bottom: 2px; font-size: 26px; transform: rotate(17deg); color: #54463f; }
+  .r3 { left: 44%; bottom: 58px; font-size: 15px; transform: rotate(9deg); }
+  .r4 { left: 36%; bottom: 0; font-size: 14px; transform: rotate(-24deg); background: #2b2420; padding: 4px 12px; border-radius: 6px; }
+  .r5 { right: 3%; bottom: 10px; font-size: 22px; transform: rotate(5deg); }
+  .r6 { right: 17%; bottom: 84px; font-size: 13px; transform: rotate(-6deg); }
+  .r7 { left: 63%; bottom: 0; font-size: 15px; transform: rotate(33deg); color: #6d5a3a; }
+  @media (prefers-reduced-motion: reduce) { #ash { display: none; } body.shake { animation: none; } }
   /* Not in the browser as the extension (e.g. added to the game as a widget): only the note (ext.js). */
   .not-ext { display: none; }
   html:not(.ext), html:not(.ext) body { background: transparent !important; }
@@ -119,9 +167,69 @@
   <button id="test" class="ghost">Δοκιμαστικό μήνυμα στο Discord</button>
 </div>
 <div id="msg"></div>
+
+<section class="danger">
+  <h2>☢ Danger zone</h2>
+  <p class="hint">Σβήνει για πάντα ό,τι έχει η επέκταση για σένα, στον server της crew και σε αυτόν τον browser.</p>
+  <button type="button" id="nuke" class="nuke">☢ Nuke: σβήσε τα πάντα</button>
+</section>
+
+<dialog id="nukeBox">
+  <h2>☢ Είσαι σίγουρος;</h2>
+  <p>Δεν γυρνάει πίσω. Σβήνονται για πάντα:</p>
+  <ul>
+    <li><b>Στον server της crew:</b> η εγγραφή σου, τα σκορ της βραδιάς και το Live log σου. Το όνομά σου ελευθερώνεται
+      και μπορεί να το πάρει άλλος.</li>
+    <li><b>Σε αυτόν τον browser:</b> οι ρυθμίσεις, ο κωδικός της crew, ο κωδικός για το όνομά σου, τα best, το ιστορικό
+      αγώνων, το Live log και οι εγγραφές.</li>
+  </ul>
+  <p class="warn"><b>Πρόσεξε:</b></p>
+  <ul class="warn">
+    <li>Οι ρυθμίσεις σβήνονται και σε όσους υπολογιστές συγχρονίζουν το ίδιο προφίλ του browser.</li>
+    <li>Τα μηνύματα που έχουν ήδη σταλεί στο Discord μένουν. Αυτά τα σβήνεις από το Discord.</li>
+    <li>Αν έχεις την επέκταση και σε άλλον υπολογιστή με το ίδιο όνομα και κωδικό, πάτα το nuke κι εκεί ή βγάλε την
+      επέκταση. Αλλιώς, στο επόμενο παιχνίδι γράφει ξανά το όνομά σου στην crew.</li>
+  </ul>
+  <label for="nukeInput">Για να πυροδοτήσεις, γράψε τον κωδικό <span class="code" id="nukeCode"></span></label>
+  <input type="text" id="nukeInput" maxlength="9" autocomplete="off" spellcheck="false">
+  <div id="nukeCount" aria-live="assertive"></div>
+  <div class="actions">
+    <button type="button" id="nukeGo" class="nuke" disabled>☢ Πυροδότηση</button>
+    <button type="button" id="nukeCancel" class="ghost">Άκυρο</button>
+  </div>
+  <div id="nukeMsg" role="status"></div>
+</dialog>
+</div>
+
+<div id="aftermath" hidden>
+  <div id="ash" aria-hidden="true"></div>
+  <div class="after-card">
+    <div class="after-mark" aria-hidden="true">☢</div>
+    <h1>Αυτή η σελίδα μοιάζει με μετά τον 3ο Παγκόσμιο.</h1>
+    <p class="hint">Όλα σβήστηκαν: η εγγραφή σου, τα σκορ και το Live log σου στον server της crew, και ό,τι κρατούσε η
+      επέκταση σε αυτόν τον browser.</p>
+    <div id="whyForm">
+      <label for="why">Τι σε έκανε να πατήσεις το nuke;</label>
+      <textarea id="why" rows="4" maxlength="1000" placeholder="Ό,τι θες: τι σε ενόχλησε, τι έλειπε, τι θα σε κρατούσε."></textarea>
+      <small>Πηγαίνει στον admin του server χωρίς όνομα και χωρίς id: μόνο το κείμενο και η έκδοση της επέκτασης.</small>
+      <div class="actions">
+        <button type="button" id="whySend">Στείλε</button>
+        <button type="button" id="whySkip" class="ghost">Όχι, ευχαριστώ</button>
+      </div>
+    </div>
+    <div id="whyMsg" role="status"></div>
+    <p class="hint" id="afterNext" hidden>Αν θες να ξαναρχίσεις, κάνε ανανέωση στη σελίδα. Αλλιώς, βγάλε την επέκταση
+      από το chrome://extensions (ή edge://extensions, about:addons στον Firefox).</p>
+  </div>
+  <div class="rubble-heap" aria-hidden="true">
+    <span class="rubble r1">NFSU2</span><span class="rubble r2">drift</span><span class="rubble r3">Κωδικός crew</span>
+    <span class="rubble r4">Αποθήκευση</span><span class="rubble r5">Discord</span>
+    <span class="rubble r6">Ο πίνακας της crew</span><span class="rubble r7">Live log</span>
+  </div>
 </div>
 <script src="config.js"></script>
 <script src="crew.js"></script>
 <script src="options.js"></script>
+<script src="nuke.js"></script>
 </body>
 </html>

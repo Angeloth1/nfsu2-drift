@@ -352,7 +352,22 @@
   async function leave(fetchFn, server, code, who) {
     const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'DELETE', credentials: 'omit',
       headers: { 'X-Crew-Secret': who.secret } }));
-    if (!res.ok && res.status !== 404) throw new Error(`crew leave ${res.status}`);
+    if (!res.ok && res.status !== 404) {
+      const e = new Error(`crew leave ${res.status}`);
+      e.status = res.status;          // 403: not this player's (the nuke goes on), 429: locked out for the hour
+      throw e;
+    }
+    return true;
+  }
+  // Why a player pressed the nuke, to the crew server's admin: the text and the extension's version, nothing else.
+  async function feedback(fetchFn, server, text, version) {
+    const res = await fetchFn(String(server).replace(/\/+$/, '') + '/feedback', opts({ method: 'POST', credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, v: version }) }));
+    if (!res.ok) {
+      const e = new Error(`feedback ${res.status}`);
+      e.status = res.status;
+      throw e;
+    }
     return true;
   }
   // Whether two addresses are the same crew server written differently: a '/' at the end, capitals in the host.
@@ -375,7 +390,7 @@
   const api = { ONLINE_MS, SAME_RACE_MS, codeOk, normCode, newCode, nameKey, nameHolder, newIdentity, identityOk,
                 LOGIN_MIN, deriveLogin, mergeMember, packBody, scrubLog, sameServer,
                 randomToken, sessionDay,
-                nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
+                nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave, feedback,
                 PACE, cleanPace, due, eventKey, exchange,
                 serverOk, forWidget, WIDGET_MSG, TONIGHT_MAX };
   if (typeof module === 'object' && module.exports) module.exports = api;

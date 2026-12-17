@@ -13,12 +13,20 @@ chrome.runtime.onInstalled.addListener((d) => { if (d.reason === 'install') chro
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (!msg) return false;
+  if (msg.type === 'nfsu2-nuke') {
+    nuke().then(reply, (e) => reply({ ok: false, error: String(e && e.message || e) }));
+    return true;
+  }
+  if (nuking) {             // nothing new is stored or sent while the nuke runs
+    if (msg.type === 'crew-tick' || msg.type === 'nfsu2-saved') reply(null);
+    return false;
+  }
   if (msg.type === 'nfsu2-event') {
-    handle(msg.event).catch((e) => console.warn('nfsu2:', e));
+    track(handle(msg.event)).catch((e) => console.warn('nfsu2:', e));
     return false;
   }
   if (msg.type === 'crew-tick') {
-    crewTick(msg).then(reply, (e) => { console.warn('nfsu2 crew:', e); reply(null); });
+    track(crewTick(msg)).then(reply, (e) => { console.warn('nfsu2 crew:', e); reply(null); });
     return true;
   }
   if (msg.type === 'nfsu2-log') {
@@ -119,9 +127,10 @@ async function handle(ev) {
 
 // The crew as this extension last heard it. lastTry: when the last request was sent; members and seenAt: the
 // crew in its answer, and when; pace: the server's (Crew.due decides from it when the next request is due).
-const crew = { member: null, dirty: true, lastPush: 0, lastTry: 0, lastEvent: '', code: '', board: null, error: false,
-               errorText: '', online: '', connected: false, missing: '', adopted: '', logFrom: undefined,
-               members: null, seenAt: 0, pace: Crew.cleanPace(null), errors: 0 };
+const freshCrew = () => ({ member: null, dirty: true, lastPush: 0, lastTry: 0, lastEvent: '', code: '', board: null,
+  error: false, errorText: '', online: '', connected: false, missing: '', adopted: '', logFrom: undefined,
+  members: null, seenAt: 0, pace: Crew.cleanPace(null), errors: 0 });
+const crew = freshCrew();
 
 async function loadMember(name) {
   if (crew.member && crew.member.name === name) return crew.member;
@@ -174,6 +183,60 @@ async function leaveOldCrew(code, server, who) {
     log(`Crew ${crewJoined.code}: δεν σβήστηκε η εγγραφή σου (${String(e && e.message || e)})`);
   }
   await chrome.storage.local.remove('crewJoined');
+}
+
+// ---- The nuke (the options page, Danger zone): everything this player has on the crew server and in this browser ----
+
+// First the server: every id this browser has a secret for, in every crew it knows (the one in the settings and the
+// one it joined). If a request fails, nothing here is deleted: the secrets that can delete it would be gone with it.
+// Then everything in this browser: sync storage too, so the other computers of this browser profile lose it as well.
+let nuking = false;
+// Crew ticks and game events still running: a request sent before the nuke must not land after it, nor a race be
+// stored after the storage is cleared.
+const busy = new Set();
+function track(run) {
+  const done = run.catch(() => {}).then(() => busy.delete(done));
+  busy.add(done);
+  return run;
+}
+async function nuke() {
+  if (nuking) return { ok: false, error: 'τρέχει ήδη' };
+  nuking = true;
+  try {
+    await Promise.all([...busy]);
+    const cfg = await settings();
+    const { crewIdentity, crewLogin } = await chrome.storage.sync.get(['crewIdentity', 'crewLogin']);
+    const { crewJoined } = await chrome.storage.local.get('crewJoined');
+    const ids = new Map();
+    for (const who of [crewIdentity, crewLogin, crewJoined && crewJoined.who]) if (Crew.identityOk(who)) ids.set(who.id, who);
+    const crews = [];
+    const addCrew = (server, raw) => {
+      const code = Crew.normCode(raw);
+      if (code && Crew.serverOk(server) && !crews.some((c) => c.code === code && Crew.sameServer(c.server, server))) {
+        crews.push({ server, code });
+      }
+    };
+    addCrew(cfg.crewServer, cfg.crewCode);
+    if (crewJoined) addCrew(crewJoined.server, crewJoined.code);
+    const failed = [];
+    for (const c of crews) {
+      for (const who of ids.values()) {
+        try {
+          await Crew.leave(fetch, c.server, c.code, who);
+        } catch (e) {
+          if (e.status !== 403) failed.push(e.status === 429 ? 'κλειδωμένο για μία ώρα' : String(e && e.message || e));
+        }
+      }
+    }
+    if (failed.length) return { ok: false, error: [...new Set(failed)].join(', ') };
+    await logChain;
+    await Promise.all([chrome.storage.local.clear(), chrome.storage.sync.clear(), chrome.storage.session.clear()]);
+    Object.assign(crew, freshCrew());
+    randomP = null;
+    return { ok: true, server: Crew.serverOk(cfg.crewServer) ? cfg.crewServer : '' };
+  } finally {
+    nuking = false;
+  }
 }
 
 // The Live log lines not sent to the crew server's admin yet (setting sendLogs), oldest first. The place up to which

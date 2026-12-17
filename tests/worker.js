@@ -86,6 +86,11 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
       got = await C.pull(fetch, base, code);
       assert.deepStrictEqual(Object.values(got).map((m) => m.name), ['Alex']);
     });
+    // In ZZZZ-ZZZZ, where EVE is: a crew that is there already, as one address makes only 10 an hour.
+    await test('worker: leaving takes the entry and its Live log; an empty crew leaves the admin\'s list', () =>
+      Admin.leaveTakesEverything(base, ADMIN, 'ZZZZ-ZZZZ', [EVE]));
+    await test('worker: feedback is kept without a name or an id, and only the admin reads it', () =>
+      Admin.feedbackReachesOnlyTheAdmin(base, ADMIN));
     await test('worker: keeps only the fields of a member, cut short, with its own clock', async () => {
       const junk = { ...member('A'.repeat(100)), updated: 1, extra: 'x'.repeat(5000),
         now: { mode: 'roam', district: 'Coal Harbor', pos: [1, 2, 3] },
@@ -189,6 +194,7 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
     });
     await test('worker: after a restart the logs and the list of crews are still there', () =>
       Admin.logsKept(base, ADMIN, 'LOGS-0001', logIds));
+    await test('worker: after a restart the feedback is still there', () => Admin.feedbackKept(base, ADMIN, 5));
     await test('worker: 10 wrong admin keys lock an address out', () => Admin.adminLockout(base, ADMIN));
     await test('worker: one address makes at most 10 crews an hour', async () => {
       const codes = [];

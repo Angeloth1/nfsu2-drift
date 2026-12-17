@@ -429,6 +429,10 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.match(out, new RegExp(`== Logger \\(${ids.A.id}\\)\\n.*Crew: ΣΦΑΛΜΑ με τον server`));
       assert.doesNotMatch(out, /cannot join/);
     });
+    await test('server: leaving takes the entry and its Live log; an empty crew leaves the admin\'s list', () =>
+      Admin.leaveTakesEverything(base, ADMIN, 'GONE-0001'));
+    await test('server: feedback is kept without a name or an id, and only the admin reads it', () =>
+      Admin.feedbackReachesOnlyTheAdmin(base, ADMIN));
     await test('server: 10 wrong admin keys lock an address out', () => Admin.adminLockout(base, ADMIN));
     await test('server: a client that says nothing is cut off', async () => {
       const r = await raw(base, '', 4000);
@@ -467,6 +471,7 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
   try {
     await test('server: logs are kept in the file', async () => {
       logIds = await Admin.logsReachOnlyTheAdmin(base, ADMIN, 'LOGS-0002');
+      await Admin.feedbackReachesOnlyTheAdmin(base, ADMIN);
       await new Promise((r) => setTimeout(r, 5500));                 // saved every 5 s
     });
     await test('server: a crew holds 16 members', async () => {
@@ -507,6 +512,7 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
       assert.ok(!fs.readFileSync(file, 'utf8').includes(team[0].secret), 'the file keeps hashes, not secrets');
       await Admin.logsKept(base, ADMIN, 'LOGS-0002', logIds);
+      await Admin.feedbackKept(base, ADMIN, 5);
     });
   } finally {
     await stop(proc);

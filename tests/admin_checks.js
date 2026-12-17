@@ -67,4 +67,63 @@ async function adminLockout(base, ADMIN) {
   assert.strictEqual((await adminGet(base, '/admin/crews.json', ADMIN)).status, 429, 'locked out, even with the right key');
 }
 
-module.exports = { keyHash, logsReachOnlyTheAdmin, logsKept, adminLockout };
+// Leaving takes everything under the id, the entry and its Live log, so the admin page has nothing left of the
+// player. Leaving again, or leaving a crew one never joined, is fine (the nuke asks every crew it knows). others: the
+// ids already in this crew, which leave at the end: an empty crew is gone from the admin's list.
+async function leaveTakesEverything(base, ADMIN, code, others = []) {
+  const A = C.newIdentity(), B = C.newIdentity(), T = C.newIdentity();
+  const with1 = (who, name, text) => {
+    const m = C.emptyMember(name, Date.now());
+    return C.push(fetch, base, code, who, m, C.packBody(m, [{ t: Date.now(), text }], Date.now(), code).body);
+  };
+  await with1(A, 'Leaver', 'hello');
+  await with1(B, 'Stayer', 'still here');
+  await assert.rejects(with1(T, 'stayer', 'cannot join'), (e) => e.nameTaken);      // a log, and no entry
+  const p = `/crews/${code}/logs.json`;
+  assert.deepStrictEqual(Object.keys(await (await adminGet(base, p, ADMIN)).json()).sort(), [A.id, B.id, T.id].sort());
+
+  await assert.rejects(C.leave(fetch, base, code, { id: A.id, secret: B.secret }), (e) => e.status === 403);
+  await assert.rejects(C.leave(fetch, base, code, { id: T.id, secret: B.secret }), (e) => e.status === 403);
+  await C.leave(fetch, base, code, A);
+  await C.leave(fetch, base, code, T);
+  assert.deepStrictEqual(Object.keys(await (await adminGet(base, p, ADMIN)).json()), [B.id]);
+  assert.ok(!(A.id in (await C.pull(fetch, base, code))), 'the entry is gone');
+  await C.leave(fetch, base, code, A);
+  await C.leave(fetch, base, 'NONE-0001', A);
+
+  for (const who of [B, ...others]) await C.leave(fetch, base, code, who);
+  assert.deepStrictEqual(await C.pull(fetch, base, code), {});
+  assert.ok(!(code in (await (await adminGet(base, '/admin/crews.json', ADMIN)).json())), 'the empty crew is gone');
+}
+
+// Feedback: kept without a name, an id or an address; only its text (lines kept, cut short) and the version.
+const postFeedback = (base, body) => fetch(base + '/feedback', { method: 'POST',
+  headers: { 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+async function feedbackReachesOnlyTheAdmin(base, ADMIN) {
+  assert.strictEqual((await postFeedback(base, { text: ' \n ' })).status, 400);
+  assert.strictEqual((await postFeedback(base, 'not json')).status, 400);
+  assert.strictEqual((await postFeedback(base, { text: 'x'.repeat(9000) })).status, 413);
+  assert.strictEqual((await postFeedback(base, { text: ` Πολλά αιτήματα\r\n\r\n\r\n\r\nτέλος\u0007${'y'.repeat(2000)}`,
+    v: '0.8.0', name: 'Alex', id: 'abcdefgh' })).status, 200);
+  assert.strictEqual((await postFeedback(base, { text: 'second', v: '<b>' })).status, 200);
+  assert.strictEqual((await fetch(base + '/feedback')).status, 404);
+  assert.strictEqual((await adminGet(base, '/admin/feedback.json')).status, 403);
+  assert.strictEqual((await adminGet(base, '/admin/feedback.json', 'y'.repeat(40))).status, 403);
+  const got = await (await adminGet(base, '/admin/feedback.json', ADMIN)).json();
+  assert.deepStrictEqual(got.map((f) => [f.text.slice(0, 22), f.text.length, f.v]),
+    [['second', 6, ''], ['Πολλά αιτήματα\n\nτέλος ', 1000, '0.8.0']]);
+  assert.deepStrictEqual(Object.keys(got[1]).sort(), ['age', 'text', 'v']);
+  assert.ok(got[1].age >= 0 && got[1].age < 15000);
+  const more = [];
+  for (let i = 0; i < 4; i++) more.push((await postFeedback(base, { text: 'more ' + i })).status);
+  assert.deepStrictEqual(more, [200, 200, 200, 429], 'five an hour from one address');
+}
+
+// The feedback is still there after a restart.
+async function feedbackKept(base, ADMIN, count) {
+  const got = await (await adminGet(base, '/admin/feedback.json', ADMIN)).json();
+  assert.strictEqual(got.length, count, JSON.stringify(got));
+}
+
+module.exports = { keyHash, logsReachOnlyTheAdmin, logsKept, adminLockout, leaveTakesEverything,
+                   feedbackReachesOnlyTheAdmin, feedbackKept };
