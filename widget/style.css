@@ -98,6 +98,7 @@ html, body { margin: 0; background: transparent; pointer-events: none; overflow:
 .crew .c-score.muted { color: #888; font-weight: 600; font-size: 11px; }
 .crew .c-sect { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, .12);
   font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #999; }
+.crew .c-page { float: right; letter-spacing: .02em; text-transform: none; color: #bbb; }
 .crew .c-best { padding: 3px 0 1px; }
 .crew .c-t { color: #ddd; font-size: 12px; }
 .crew .c-r { color: #bbb; font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -21,7 +21,7 @@
   const handlers = {};
   window.nfsu2Widget = {
     lang: 'el', settings: {}, on: (k, f) => { (handlers[k] = handlers[k] || []).push(f); },
-    getKV: () => null, setKV: () => {}, assetText: () => null,
+    getKV: () => null, setKV: () => {}, assetText: () => null, hotkeys: { toggle: 'Alt+J', crewPage: 'Alt+0', crewPagePrev: 'Alt+9' },
   };
   setInterval(() => {
     for (const f of handlers.car || []) f({ nfsu2: 'car', v: 1, car: true, time: performance.now() / 1000,

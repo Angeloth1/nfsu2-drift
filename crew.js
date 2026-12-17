@@ -179,6 +179,7 @@
   // What goes to the Drift Scoreboard widget: only what its crew board shows (names, tracks, laps, scores). No crew
   // code, no server, no times, no keys. A score hidden in the same race is already null in the board.
   const WIDGET_MSG = 'nfsu2crew';
+  const TONIGHT_MAX = 12;           // tracks of tonight that the boards can page through, 4 to a page
   function forWidget(board, meRacing, error) {
     const s = (x, max = 40) => String(x == null ? '' : x).slice(0, max);
     const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
@@ -191,7 +192,7 @@
           name: s(p.name, 24), me: !!p.me, mode: s(p.mode, 8), kind: s(p.kind, 10), track: s(p.track),
           lap: num(p.lap), laps: num(p.laps), score: p.score == null ? null : num(p.score), same: !!p.same,
           finished: !!p.finished })),
-        tonight: board.tonight.slice(0, 4).map((t) => ({ name: s(t.name), laps: num(t.laps), kind: s(t.kind, 10),
+        tonight: board.tonight.slice(0, TONIGHT_MAX).map((t) => ({ name: s(t.name), laps: num(t.laps), kind: s(t.kind, 10),
                                                           rows: t.rows.slice(0, 3).map(row) })),
         roam: board.roam.slice(0, 3).map(row),
       },
@@ -376,7 +377,7 @@
                 randomToken, sessionDay,
                 nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
                 PACE, cleanPace, due, eventKey, exchange,
-                serverOk, forWidget, WIDGET_MSG };
+                serverOk, forWidget, WIDGET_MSG, TONIGHT_MAX };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.NFSU2Crew = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

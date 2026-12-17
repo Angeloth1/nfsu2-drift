@@ -71,7 +71,10 @@ async function seedCrew() {
     Dimitris: { v: 1, name: 'Dimitris', day, updated: now, races: 3, roam: 0, best: best(640100, now - 9e5),
       now: { mode: 'race', kind: 'drift', track: 4105, name: 'City Lights', laps: 3, lap: 2, score: 412550,
              finished: false, network: true, started: now } },
-    Ravi: { v: 1, name: 'Ravi', day, updated: now, races: 1, roam: 31200, best: best(598000, now - 3e6),
+    // Ravi also drifted on five more tracks tonight: with City Lights that is 6, two pages of the board.
+    Ravi: { v: 1, name: 'Ravi', day, updated: now, races: 6, roam: 31200, best: { ...best(598000, now - 3e6),
+      ...Object.fromEntries(['Stadium Drift 1', 'Stadium Drift 4', 'Stadium Drift 5', 'Parkade Drift 4', 'Lighthouse']
+        .map((n, i) => [`${4120 + i}|3|0`, { n, l: 3, k: 'drift', s: 200000 + i, c: 'Mazda RX-8', t: now - 4e6 - i * 6e4 }])) },
       now: { mode: 'roam', district: 'Coal Harbor' } },
     Maria: { v: 1, name: 'Maria', day, updated: now, races: 2, roam: 12000, best: {},
       now: { mode: 'race', kind: 'drift', track: 4110, name: 'Bayview Docks', laps: 2, lap: 1, score: 188020,
@@ -237,6 +240,40 @@ function chrome() {
     assert.strictEqual(after[login.id].now.score, 215778);
     console.log('ok   a password for the name moves the entry to the login, and the old entry leaves');
 
+    // Out of the race, in free roam, the board shows tonight: 6 tracks, 4 on the first page, and the crewPage hotkey
+    // (Alt+0) shows the other 2; crewPagePrev (Alt+9) goes back, and round from the first page to the last.
+    await cdp('Runtime.evaluate', { expression: 'window.e2eRoam = true' }, sessionId);
+    const crewNow = async () => (await cdp('Runtime.evaluate', { contextId: executionContextId, returnByValue: true,
+      expression: "document.getElementById('crew').innerText" }, ws.sessionId)).result.value;
+    let page1 = '';
+    for (let i = 0; i < 30 && !/Alt\+9 ◂ 1\/2 ▸ Alt\+0/.test(page1); i++) { if (i) await sleep(1000); page1 = await crewNow(); }
+    console.log('--- tonight, page 1 ---\n' + page1);
+    assert.match(page1, /Alt\+9 ◂ 1\/2 ▸ Alt\+0[\s\S]*City Lights · [\s\S]*Stadium Drift 5/);
+    assert.doesNotMatch(page1, /Lighthouse/, 'the oldest track is on page 2');
+    await cdp('Runtime.evaluate', { expression: "handlers.hotkey.forEach((f) => f('crewPage'))" }, ws.sessionId);
+    const page2 = await crewNow();
+    assert.match(page2, /Alt\+9 ◂ 2\/2 ▸ Alt\+0[\s\S]*Parkade Drift 4[\s\S]*Lighthouse/);
+    assert.doesNotMatch(page2, /City Lights · /, 'City Lights is on page 1');
+    const back = (id) => cdp('Runtime.evaluate', { expression: `handlers.hotkey.forEach((f) => f('${id}'))` }, ws.sessionId);
+    await back('crewPagePrev');
+    assert.match(await crewNow(), /1\/2 ▸[\s\S]*City Lights · /, 'Alt+9 goes back to page 1');
+    await back('crewPagePrev');
+    assert.match(await crewNow(), /2\/2 ▸[\s\S]*Lighthouse/, 'Alt+9 on page 1 goes round to the last page');
+    console.log('ok   the widget pages through tonight\'s 6 tracks, 4 at a time, forward with Alt+0 and back with Alt+9');
+
+    // The crewToggle hotkey (Alt+C) hides the crew board alone, and shows it again; the scoreboard is not touched.
+    const crewHidden = async () => (await cdp('Runtime.evaluate', { contextId: executionContextId, returnByValue: true,
+      expression: "document.getElementById('crew').classList.contains('hidden')" }, ws.sessionId)).result.value;
+    const press = (id) => cdp('Runtime.evaluate', { expression: `handlers.hotkey.forEach((f) => f('${id}'))` }, ws.sessionId);
+    assert.strictEqual(await crewHidden(), false);
+    await press('crewToggle');
+    assert.strictEqual(await crewHidden(), true, 'Alt+C hides the crew board');
+    await sleep(3500);                      // a crew tick from the extension does not bring it back
+    assert.strictEqual(await crewHidden(), true, 'it stays hidden');
+    await press('crewToggle');
+    assert.strictEqual(await crewHidden(), false, 'a second Alt+C shows it again');
+    console.log('ok   Alt+C hides and shows the widget\'s crew board');
+
     // Without the widget, the extension's own board shows; it is a window: dragged with the mouse, resized from
     // its corner, kept where it was left, and its clicks do not reach the game.
     await cdp('Runtime.evaluate', { expression: "document.querySelector('#widget-layer iframe').remove();"
@@ -291,6 +328,28 @@ function chrome() {
     const shot2 = await cdp('Page.captureScreenshot', { format: 'png' }, sessionId);
     fs.writeFileSync(out.replace(/\.png$/, '-moved.png'), Buffer.from(shot2.data, 'base64'));
     console.log('ok   the board is a window: dragged, resized to', kept.crewScale + '%, kept there; the game saw no clicks');
+
+    // Its «1/2 ▸» shows the next page of tonight's tracks, with a click that the game does not see either.
+    const pageText = async () => {
+      const { root } = await cdp('DOM.getDocument', { depth: -1, pierce: true }, sessionId);
+      const walk = (n) => {
+        const a = n.attributes || [];
+        if (a.indexOf('class') >= 0 && a[a.indexOf('class') + 1] === 'page') return n;
+        for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) { const f = walk(c); if (f) return f; }
+        return null;
+      };
+      const node = walk(root);
+      return node && node.children && node.children[0] ? node.children[0].nodeValue : null;
+    };
+    assert.strictEqual(await pageText(), '1/2 ▸');
+    const pg = await findBox('page');
+    await mouse({ x: pg.x + pg.w / 2, y: pg.y + pg.h / 2 }, { x: pg.x + pg.w / 2, y: pg.y + pg.h / 2 });
+    assert.strictEqual(await pageText(), '2/2 ▸');
+    const b4 = await findBox('board');
+    assert.ok(Math.abs(b4.x - b3.x) < 2 && Math.abs(b4.y - b3.y) < 2, 'a click on the page does not move the board');
+    const clicks2 = (await cdp('Runtime.evaluate', { expression: 'window.e2eClicks', returnByValue: true }, sessionId)).result.value;
+    assert.strictEqual(clicks2, 0, 'the game page saw no clicks');
+    console.log('ok   the extension\'s board pages with a click on «1/2 ▸»');
 
     // The Live log goes with the updates to the crew server, where only the admin reads it: through the admin page.
     let mine = [];

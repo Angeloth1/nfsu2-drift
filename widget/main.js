@@ -81,6 +81,14 @@
         laps: (l) => (l === 1 ? '1 lap' : `${l} laps`) };
   const crewEl = $('crew');
   let crewMsg = null, crewAt = 0, crewShown = false, lastState = {};
+  // Tonight's tracks, 4 to a page: the crewPage hotkey (Alt+0 unless the player rebinds it) shows the next page,
+  // crewPagePrev (Alt+9) the one before. Both go round: after the last page comes the first.
+  const PER_PAGE = 4;
+  const keyOf = (keys, id) => (keys && keys[id]) || '';
+  let crewPage = 0, pageKey = keyOf(api.hotkeys, 'crewPage'), prevKey = keyOf(api.hotkeys, 'crewPagePrev');
+  // The crewToggle hotkey (Alt+C unless the player rebinds it) hides and shows the crew board alone, until the game
+  // reloads; Alt+J hides the scoreboard and the crew board together.
+  let crewOn = true;
   const str = (x, max = 40) => String(x == null ? '' : x).slice(0, max);
   const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
   function h(tag, cls, text) {
@@ -100,7 +108,7 @@
 
   function renderCrew() {
     const st = lastState;
-    const on = cfg.crew && visible && crewMsg && Date.now() - crewAt < 10000 && st.world && !st.photo && !st.drone
+    const on = cfg.crew && visible && crewOn && crewMsg && Date.now() - crewAt < 10000 && st.world && !st.photo && !st.drone
       && !st.skate && !st.replay && (crewMsg.board || crewMsg.error);
     crewEl.dataset.corner = cfg.crewCorner;
     crewEl.classList.toggle('hidden', !on);
@@ -130,8 +138,15 @@
     }
     const tonight = b.tonight || [], roam = b.roam || [];
     if (!crewMsg.meRacing && (tonight.length || roam.length)) {
-      crewEl.appendChild(h('div', 'c-sect', CT.tonight));
-      for (const tr of tonight.slice(0, 4)) {
+      const pages = Math.max(1, Math.ceil(tonight.length / PER_PAGE));
+      crewPage = ((crewPage % pages) + pages) % pages;
+      const sect = h('div', 'c-sect', CT.tonight);
+      if (pages > 1) {   // e.g. «Alt+9 ◂ 1/2 ▸ Alt+0»; a key the player turned off is left out
+        const label = [prevKey && `${prevKey} ◂`, `${crewPage + 1}/${pages}`, pageKey && `▸ ${pageKey}`].filter(Boolean).join(' ');
+        sect.appendChild(h('span', 'c-page', label));
+      }
+      crewEl.appendChild(sect);
+      for (const tr of tonight.slice(crewPage * PER_PAGE, (crewPage + 1) * PER_PAGE)) {
         const box = h('div', 'c-best');
         box.appendChild(h('div', 'c-t', `${str(tr.name) || '—'} · ${CT.laps(num(tr.laps))}`));
         box.appendChild(ranking(tr.rows || [], tr.kind === 'drift' ? n : t));
@@ -383,7 +398,11 @@
   api.on('settings', (s) => { cfg = { ...DEFAULTS, ...s }; applyStyle(); renderCrew(); });
   api.on('hotkey', (id) => {
     if (id === 'toggle') { visible = !visible; board.classList.toggle('hidden', !mode || !visible); renderCrew(); }
+    if (id === 'crewPage') { crewPage++; renderCrew(); }
+    if (id === 'crewPagePrev') { crewPage--; renderCrew(); }
+    if (id === 'crewToggle') { crewOn = !crewOn; renderCrew(); }
   });
+  api.on('hotkeys', (keys) => { pageKey = keyOf(keys, 'crewPage'); prevKey = keyOf(keys, 'crewPagePrev'); renderCrew(); });
   setInterval(() => { if (crewShown && Date.now() - crewAt >= 10000) renderCrew(); }, 2000);   // the extension went away
   api.on('layout', (l) => {
     if (!l || !Array.isArray(l.rect)) return;

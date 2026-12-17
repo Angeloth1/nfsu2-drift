@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NFSU2 drift",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Η crew σου μέσα στο παιχνίδι του nfsu2.xyz και τα αποτελέσματά σου στο Discord. Διαβάζει μόνο το read-only feed του παιχνιδιού.",
   "permissions": ["storage"],
   "host_permissions": ["https://discord.com/api/webhooks/*", "https://discordapp.com/api/webhooks/*"],

@@ -24,6 +24,17 @@ setInterval(() => {
   if (!on) return;
   t = (performance.now() - t0) / 1000;   // by the clock: a background tab's timers are slowed down
   while (banks.length && banks[0][0] <= t) score += banks.shift()[1];
+  if (window.e2eRoam) {   // tests/e2e/run.js: the player left the race for free roam, where the board shows tonight
+    window.postMessage({ nfsu2: 'car', v: 1, frame: Math.round(t * 60), time: t, dt: 1 / 30, car: true, carModel: 'SKYLINE',
+      speed: 20, slipAngle: 0, track: 4000, district: 'Coal Harbor',
+      state: { world: true, race: false, roam: true, driving: true, countdown: false, finished: false, menu: false,
+               network: true, replay: false, hudHidden: false },
+      race: { kind: 'none', name: '', reverse: false, lap: 0, laps: 0, position: 0, racers: 0, raceTime: 0,
+              driftScore: 0, driftPending: 0, driftMultiplier: 1 },
+      events: { resets: 0, impacts: 0, impactDv: 0, impactWith: 'none', raceFinishes: 0, finishTime: 0, finishPlace: 0 } },
+      location.origin);
+    return;
+  }
   const countdown = t < 1;
   window.postMessage({ nfsu2: 'car', v: 1, frame: Math.round(t * 60), time: t, dt: 1 / 30, car: true, carModel: 'SKYLINE',
     speed: 30, slipAngle: 0.4, track: 4105, district: '',

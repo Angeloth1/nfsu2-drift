@@ -241,6 +241,17 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     assert.strictEqual(C.forWidget(null, false, true).board, null);
   });
 
+  await test('to the widget: up to 12 of tonight\'s tracks, for the board\'s pages of 4 (not only the first 4)', () => {
+    const best = {};
+    for (let i = 0; i < 14; i++) best[`${4100 + i}|3|0`] = { n: `Track ${i}`, l: 3, k: 'drift', s: 1000 + i, c: 'x', t: i };
+    const b = C.buildBoard({ A: { name: 'A', day: '2026-12-15', updated: T0, roam: 0, best } }, 'A', { mode: 'idle' }, T0);
+    assert.strictEqual(b.tonight.length, 14);
+    const sent = C.forWidget(b, false, false).board.tonight;
+    assert.strictEqual(sent.length, C.TONIGHT_MAX);
+    assert.strictEqual(C.TONIGHT_MAX, 12);
+    assert.deepStrictEqual(sent.slice(0, 2).map((t) => t.name), ['Track 13', 'Track 12']);   // the latest first
+  });
+
   await test('between two requests the board keeps who was online when the crew was fetched', async () => {
     const members = { me: { name: 'Me', day: '2026-12-15', updated: T0, best: {}, roam: 0 },
                       d: { name: 'Dimitris', day: '2026-12-15', updated: T0 - 40000, now: race({}), best: {}, roam: 0 } };
