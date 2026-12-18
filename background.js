@@ -9,7 +9,12 @@ const { DEFAULTS, CREW_SERVER } = globalThis.NFSU2Config;
 const HISTORY_MAX = 300;
 
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
-chrome.runtime.onInstalled.addListener((d) => { if (d.reason === 'install') chrome.runtime.openOptionsPage(); });
+chrome.runtime.onInstalled.addListener((d) => {
+  if (d.reason === 'install') chrome.runtime.openOptionsPage();
+  // Before 0.8.0 the Live log went to the admin unless the player turned it off (sendLogs). Now it goes only when the
+  // player turns it on (shareLog): the old setting is dropped, so nobody is in without having said so.
+  if (d.reason === 'update') chrome.storage.sync.remove('sendLogs').catch(() => {});
+});
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (!msg) return false;
@@ -239,10 +244,10 @@ async function nuke() {
   }
 }
 
-// The Live log lines not sent to the crew server's admin yet (setting sendLogs), oldest first. The place up to which
+// The Live log lines not sent to the crew server's admin yet (setting shareLog), oldest first. The place up to which
 // lines were sent is { t, n }: the time of the last one, and how many lines of that same millisecond went.
 async function unsentLog(cfg) {
-  if (!cfg.sendLogs) {
+  if (!cfg.shareLog) {
     if (crew.logFrom !== null) { crew.logFrom = null; await chrome.storage.local.remove('crewLogFrom'); }
     return [];
   }

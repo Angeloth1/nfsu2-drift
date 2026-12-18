@@ -141,9 +141,10 @@
 <label for="crewScale">Μέγεθος (%)</label>
 <input type="number" id="crewScale" min="50" max="200" step="5">
 <div class="row"><input type="checkbox" id="crewCompact"><label for="crewCompact">Μέσα σε αγώνα μόνο το «ποιος παίζει τώρα»</label></div>
-<div class="row"><input type="checkbox" id="sendLogs"><label for="sendLogs">Στέλνω το Live log μου στον admin του server</label></div>
-<small>Για να βρίσκονται τα bugs. Πηγαίνει μαζί με τα σκορ, χωρίς webhook και χωρίς κωδικούς άλλων crews, και το
-  βλέπει μόνο ο admin του server της crew. Μένει 7 μέρες.</small>
+<div class="row"><input type="checkbox" id="shareLog"><label for="shareLog">Στέλνω το Live log μου στον admin του server</label></div>
+<small>Κλειστό, εκτός αν το ανοίξεις εσύ. Βοηθάει να βρίσκονται τα bugs. Πηγαίνει μαζί με τα σκορ, χωρίς webhook και
+  χωρίς κωδικούς άλλων crews, και το βλέπει μόνο ο admin του server της crew. Μένει 7 μέρες, ή μέχρι να βγεις από
+  την crew.</small>
 
 <h2>Discord (προαιρετικό)</h2>
 <label for="webhook">Webhook του καναλιού</label>

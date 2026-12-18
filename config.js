@@ -5,7 +5,8 @@ globalThis.NFSU2Config = {
   CREW_SERVER: '',
   DEFAULTS: {
     name: '', crewCode: '', crewServer: '',
-    crewShow: true, crewCorner: 'top-right', crewScale: 100, crewPos: null, crewCompact: true, sendLogs: true,
+    crewShow: true, crewCorner: 'top-right', crewScale: 100, crewPos: null, crewCompact: true,
+    shareLog: false,             // the Live log to the crew server's admin: only when the player turns it on
     webhook: '', userId: '',
     postEnd: true, postStart: false, postQuit: false,
     roamBest: true, roamMin: 0, raceDriftMin: 0, attachJson: true,

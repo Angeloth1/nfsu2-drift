@@ -25,7 +25,8 @@ function extensionCopy() {
   // real server that way).
   const cfg = fs.readFileSync(path.join(dir, 'config.js'), 'utf8')
     .replace("CREW_SERVER: ''", `CREW_SERVER: 'http://127.0.0.1:${CREW_PORT}'`)
-    .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}/'`);
+    .replace("name: '', crewCode: '', crewServer: ''", `name: 'Alex', crewCode: '${CODE}', crewServer: 'http://127.0.0.1:${CREW_PORT}/'`)
+    .replace('shareLog: false', 'shareLog: true');        // this player sends the Live log: it is off unless turned on
   fs.writeFileSync(path.join(dir, 'config.js'), cfg);
   const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   man.host_permissions.push('http://127.0.0.1/*');
