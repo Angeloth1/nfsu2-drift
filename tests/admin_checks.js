@@ -82,6 +82,19 @@ async function leaveTakesEverything(base, ADMIN, code, others = []) {
   const p = `/crews/${code}/logs.json`;
   assert.deepStrictEqual(Object.keys(await (await adminGet(base, p, ADMIN)).json()).sort(), [A.id, B.id, T.id].sort());
 
+  // "Download my data" first: each player gets their own entry and Live log, with the secret only.
+  const mineA = await C.mine(fetch, base, code, A);
+  assert.deepStrictEqual([mineA.member.name, mineA.member.claimed], ['Leaver', true]);
+  assert.deepStrictEqual(mineA.log.lines.map(([, x]) => x), ['hello']);
+  assert.ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(mineA.log.lines[0][0]), mineA.log.lines[0][0]);
+  const text = JSON.stringify(mineA);
+  assert.ok(!text.includes('Stayer') && !text.includes('still here') && !text.includes(A.secret), text);
+  const mineT = await C.mine(fetch, base, code, T);
+  assert.deepStrictEqual([mineT.member, mineT.log.lines.map(([, x]) => x)], [null, ['cannot join']]);
+  await assert.rejects(C.mine(fetch, base, code, { id: A.id, secret: B.secret }), (e) => e.status === 403);
+  assert.strictEqual((await fetch(`${base}/crews/${code}/members/${A.id}.json`)).status, 401, 'no secret');
+  assert.deepStrictEqual(await C.mine(fetch, base, 'NONE-0002', A), { member: null, log: null });
+
   await assert.rejects(C.leave(fetch, base, code, { id: A.id, secret: B.secret }), (e) => e.status === 403);
   await assert.rejects(C.leave(fetch, base, code, { id: T.id, secret: B.secret }), (e) => e.status === 403);
   await C.leave(fetch, base, code, A);

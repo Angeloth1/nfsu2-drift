@@ -11,6 +11,8 @@ else 8787. The crews are kept in --file (default crews.json beside this script, 
   GET    /crews/{code}/members.json          -> the crew's members (each with "age": ms since its last update,
                                                 and "claimed": whether it holds its name)
   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
+  GET    /crews/{code}/members/{id}.json     -> what the server keeps under this id ("Download my data"):
+                                                {"member": ..., "log": ...}; header X-Crew-Secret
   DELETE /crews/{code}/members/{id}.json     -> leave the crew: the entry and its Live log go; header X-Crew-Secret
                                                 (or X-Admin-Key: whoever runs the server removes any member)
   POST   /feedback                           <- {"text": ..., "v": "0.8.0"}: why a player pressed the nuke, kept
@@ -338,6 +340,24 @@ class Store:
                 self.dirty = True
         return None
 
+    def mine(self, code, key, secret, at):
+        """Everything kept under this id in this crew, for the player who has its secret ("Download my data"):
+        (403, error) when a part belongs to another secret, else (200, {"member": ..., "log": ...})."""
+        h = secret_hash(secret)
+        with self.lock:
+            owner = self.owners.get(code, {}).get(key)
+            member, log = self.crews.get(code, {}).get(key), self.logs.get(code, {}).get(key)
+            if (member and not (owner and hmac.compare_digest(owner, h))) or \
+                    (log and not hmac.compare_digest(log['h'], h)):
+                return 403, 'this entry belongs to someone else'
+            out = {'member': None, 'log': None}
+            if member:
+                out['member'] = dict(json.loads(json.dumps(member)), claimed=self.holds_name(code, key, member, at))
+            if log:
+                out['log'] = {'name': log['n'], 'lines': [[time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t / 1000))
+                                                           + '.%03dZ' % (t % 1000), x] for t, x in log['lines']]}
+            return 200, out
+
     def add_feedback(self, text, version, at):
         with self.lock:
             cutoff = at - FEEDBACK_DAYS * 86400 * 1000
@@ -522,6 +542,19 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(rf'/crews/({CODE})/members\.json', self.path)
         if m:
             return self.reply(200, self.store.members(m.group(1), now_ms()))
+        if re.fullmatch(rf'/crews/({CODE})/members/({KEY})\.json', self.path):
+            target = self.member_path()
+            if not target:
+                return
+            code, key, secret = target
+            if self.limiter.locked(self.addr(), (code, key)):
+                return self.reply(429, {'error': 'too many wrong secrets for this member, try again in an hour'})
+            self.store.prune(now_ms())
+            status, body = self.store.mine(code, key, secret, now_ms())
+            if status == 403:
+                self.limiter.wrong(self.addr(), (code, key))
+                return self.reply(403, {'error': body})
+            return self.reply(200, body)
         logs = re.fullmatch(rf'/crews/({CODE})/logs\.json', self.path)
         if logs or self.path in ('/admin/crews.json', '/admin/feedback.json'):
             if not self.admin_ok():

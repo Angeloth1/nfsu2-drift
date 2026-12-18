@@ -87,7 +87,7 @@ const member = (name, extra = {}) => ({ ...C.emptyMember(name, Date.now()), ...e
       assert.deepStrictEqual(Object.values(got).map((m) => m.name), ['Alex']);
     });
     // In ZZZZ-ZZZZ, where EVE is: a crew that is there already, as one address makes only 10 an hour.
-    await test('worker: leaving takes the entry and its Live log; an empty crew leaves the admin\'s list', () =>
+    await test('worker: a player downloads their own data; leaving takes the entry and its Live log', () =>
       Admin.leaveTakesEverything(base, ADMIN, 'ZZZZ-ZZZZ', [EVE]));
     await test('worker: feedback is kept without a name or an id, and only the admin reads it', () =>
       Admin.feedbackReachesOnlyTheAdmin(base, ADMIN));

@@ -5,6 +5,8 @@
 //   GET    /                                   -> {"ok": true}
 //   GET    /crews/{code}/members.json          -> the crew's members, each with "age" (ms) and "claimed"
 //   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
+//   GET    /crews/{code}/members/{id}.json     -> what the server keeps under this id ("Download my data"):
+//                                                 {"member": ..., "log": ...}; header X-Crew-Secret
 //   DELETE /crews/{code}/members/{id}.json     -> leave the crew: the entry and its Live log go; header X-Crew-Secret
 //                                                 (or X-Admin-Key: whoever runs the server removes any member)
 //   POST   /feedback                           <- {"text": ..., "v": "0.8.0"}: why a player pressed the nuke, kept
@@ -362,6 +364,22 @@ export class CrewRoom extends DurableObject {
     return [200, { ok: true }];
   }
 
+  // Everything kept under this id in this crew, for the player who has its secret ("Download my data"). Each part
+  // only with the secret that wrote it; nothing there is fine too.
+  async mine(id, hash, addr) {
+    await this.ready;
+    if (this.locked(addr, id)) return [429, { error: 'too many wrong secrets for this member, try again in an hour' }];
+    const at = Date.now();
+    if (this.prune(at)) await this.save(true, at);
+    const member = this.members[id], log = this.logs[id];
+    if ((member && !(this.owners[id] && sameHash(this.owners[id], hash))) || (log && !sameHash(log.h, hash))) {
+      this.wrong(addr, id);
+      return [403, { error: 'this entry belongs to someone else' }];
+    }
+    return [200, { member: member ? { ...JSON.parse(JSON.stringify(member)), claimed: this.holdsName(id, member, at) } : null,
+                   log: log ? { name: log.n, lines: log.lines.map(([t, x]) => [new Date(t).toISOString(), x]) } : null }];
+  }
+
   // Leaving deletes everything under this id in this crew: the entry and its Live log, each only with the secret
   // that wrote it. Nothing there is fine too: a player who left already, or a nuke that asks every crew it knows.
   async remove(id, hash, addr) {
@@ -507,6 +525,13 @@ export default {
       if (path === '/' || path === '/health') return reply(200, { ok: true });
       const m = LIST_RE.exec(path);
       if (m) return reply(200, await room(m[1]).list());
+      const own = MEMBER_RE.exec(path);
+      if (own) {
+        const secret = request.headers.get('X-Crew-Secret') || '';
+        if (!SECRET_RE.test(secret)) return reply(401, { error: 'needs X-Crew-Secret' });
+        const [status, body] = await room(own[1]).mine(own[2], await sha256(secret), addr);
+        return reply(status, body);
+      }
       const logs = LOGS_RE.exec(path);
       if (!logs && path !== '/admin/crews.json' && path !== '/admin/feedback.json') return reply(404, { error: 'not found' });
       const refused = await adminRefused();

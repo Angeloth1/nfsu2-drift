@@ -22,6 +22,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     nuke().then(reply, (e) => reply({ ok: false, error: String(e && e.message || e) }));
     return true;
   }
+  if (msg.type === 'nfsu2-export') {
+    exportData().then(reply, (e) => reply({ error: String(e && e.message || e) }));
+    return true;
+  }
   if (nuking) {             // nothing new is stored or sent while the nuke runs
     if (msg.type === 'crew-tick' || msg.type === 'nfsu2-saved') reply(null);
     return false;
@@ -204,25 +208,32 @@ function track(run) {
   busy.add(done);
   return run;
 }
+// Where this player may have something on a crew server: every id this browser has a secret for (the random one,
+// the login, the one it joined with), in the crew of the settings and the one it joined last.
+async function knownEntries() {
+  const cfg = await settings();
+  const { crewIdentity, crewLogin } = await chrome.storage.sync.get(['crewIdentity', 'crewLogin']);
+  const { crewJoined } = await chrome.storage.local.get('crewJoined');
+  const ids = new Map();
+  for (const who of [crewIdentity, crewLogin, crewJoined && crewJoined.who]) if (Crew.identityOk(who)) ids.set(who.id, who);
+  const crews = [];
+  const addCrew = (server, raw) => {
+    const code = Crew.normCode(raw);
+    if (code && Crew.serverOk(server) && !crews.some((c) => c.code === code && Crew.sameServer(c.server, server))) {
+      crews.push({ server, code });
+    }
+  };
+  addCrew(cfg.crewServer, cfg.crewCode);
+  if (crewJoined) addCrew(crewJoined.server, crewJoined.code);
+  return { cfg, crews, ids };
+}
+
 async function nuke() {
   if (nuking) return { ok: false, error: 'τρέχει ήδη' };
   nuking = true;
   try {
     await Promise.all([...busy]);
-    const cfg = await settings();
-    const { crewIdentity, crewLogin } = await chrome.storage.sync.get(['crewIdentity', 'crewLogin']);
-    const { crewJoined } = await chrome.storage.local.get('crewJoined');
-    const ids = new Map();
-    for (const who of [crewIdentity, crewLogin, crewJoined && crewJoined.who]) if (Crew.identityOk(who)) ids.set(who.id, who);
-    const crews = [];
-    const addCrew = (server, raw) => {
-      const code = Crew.normCode(raw);
-      if (code && Crew.serverOk(server) && !crews.some((c) => c.code === code && Crew.sameServer(c.server, server))) {
-        crews.push({ server, code });
-      }
-    };
-    addCrew(cfg.crewServer, cfg.crewCode);
-    if (crewJoined) addCrew(crewJoined.server, crewJoined.code);
+    const { cfg, crews, ids } = await knownEntries();
     const failed = [];
     for (const c of crews) {
       for (const who of ids.values()) {
@@ -242,6 +253,45 @@ async function nuke() {
   } finally {
     nuking = false;
   }
+}
+
+// ---- Download my data (the options page): what the crew servers keep under this player's ids, and what this
+// browser keeps. The secrets are left out: they are keys, not data about the player, and the file may be shared. ----
+const HIDDEN = '(κρυφό: είναι κλειδί, όχι δεδομένο σου)';
+function withoutSecrets(x) {
+  if (Array.isArray(x)) return x.map(withoutSecrets);
+  if (!x || typeof x !== 'object') return x;
+  const out = {};
+  for (const [k, v] of Object.entries(x)) {
+    if (k === 'secret') out[k] = HIDDEN;
+    else if (k === 'webhook' && typeof v === 'string' && v) out[k] = v.replace(/(\/webhooks\/\d+\/).+$/, `$1${HIDDEN}`);
+    else out[k] = withoutSecrets(v);
+  }
+  return out;
+}
+async function exportData() {
+  const { crews, ids } = await knownEntries();
+  const server = [];
+  for (const c of crews) {
+    for (const who of ids.values()) {
+      const at = { server: c.server, crew: c.code, id: who.id };
+      try {
+        const got = await Crew.mine(fetch, c.server, c.code, who);
+        if (got.member || got.log) server.push({ ...at, entry: got.member, liveLog: got.log });
+      } catch (e) {
+        server.push({ ...at, error: [404, 405, 501].includes(e.status)
+          ? 'αυτός ο server δεν δίνει ακόμα τα δεδομένα σου (παλιότερη έκδοση)' : String(e && e.message || e) });
+      }
+    }
+  }
+  const [sync, local] = await Promise.all([chrome.storage.sync.get(null), chrome.storage.local.get(null)]);
+  return {
+    about: 'NFSU2 drift: τα δεδομένα σου. Η πολιτική απορρήτου: https://github.com/Angeloth1/nfsu2-drift/blob/main/PRIVACY.md',
+    made: new Date().toISOString(),
+    version: chrome.runtime.getManifest().version,
+    crewServers: server,
+    thisBrowser: { settings: withoutSecrets(sync), kept: withoutSecrets(local) },
+  };
 }
 
 // The Live log lines not sent to the crew server's admin yet (setting shareLog), oldest first. The place up to which

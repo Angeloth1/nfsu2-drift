@@ -359,6 +359,18 @@
     }
     return true;
   }
+  // What the server keeps under this player's id in a crew ("Download my data"): { member, log }, each null when none.
+  async function mine(fetchFn, server, code, who) {
+    const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'GET', credentials: 'omit', cache: 'no-store',
+      headers: { 'X-Crew-Secret': who.secret } }));
+    if (!res.ok) {
+      const e = new Error(`crew data ${res.status}`);
+      e.status = res.status;          // 404 or 405: a server older than 0.8.0
+      throw e;
+    }
+    const got = await res.json();
+    return { member: obj(got && got.member) ? got.member : null, log: obj(got && got.log) ? got.log : null };
+  }
   // Why a player pressed the nuke, to the crew server's admin: the text and the extension's version, nothing else.
   async function feedback(fetchFn, server, text, version) {
     const res = await fetchFn(String(server).replace(/\/+$/, '') + '/feedback', opts({ method: 'POST', credentials: 'omit',
@@ -390,7 +402,7 @@
   const api = { ONLINE_MS, SAME_RACE_MS, codeOk, normCode, newCode, nameKey, nameHolder, newIdentity, identityOk,
                 LOGIN_MIN, deriveLogin, mergeMember, packBody, scrubLog, sameServer,
                 randomToken, sessionDay,
-                nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave, feedback,
+                nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave, mine, feedback,
                 PACE, cleanPace, due, eventKey, exchange,
                 serverOk, forWidget, WIDGET_MSG, TONIGHT_MAX };
   if (typeof module === 'object' && module.exports) module.exports = api;

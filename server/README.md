@@ -142,6 +142,7 @@ python3 crew_server.py [--host 0.0.0.0] [--port N] [--file crews.json] [--trust-
 | `GET /` | `{"ok": true}`: για να δεις ότι τρέχει |
 | `GET /crews/{κωδικός}/members.json` | τα μέλη μιας crew, το καθένα με `age` (πόσα ms πριν ήρθε) και `claimed` (αν κρατάει το όνομά του) |
 | `PUT /crews/{κωδικός}/members/{id}.json` | ένα μέλος, με header `X-Crew-Secret` |
+| `GET /crews/{κωδικός}/members/{id}.json` | «Κατέβασε τα δεδομένα μου»: η εγγραφή και το Live log σου εκεί, με header `X-Crew-Secret` |
 | `DELETE /crews/{κωδικός}/members/{id}.json` | βγαίνεις από την crew: σβήνονται η εγγραφή και το Live log σου εκεί, με header `X-Crew-Secret` |
 | `POST /feedback` | `{"text": …, "v": "0.8.0"}`: γιατί κάποιος πάτησε το nuke. Κρατιούνται μόνο το κείμενο (έως 1000 χαρακτήρες) και η έκδοση, τα 200 πιο πρόσφατα για 90 μέρες. Έως 5 την ώρα από κάθε διεύθυνση |
 | `GET /admin/crews.json` | οι crews (μέλη, logs, πότε φάνηκαν), με header `X-Admin-Key` |

@@ -429,7 +429,7 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.match(out, new RegExp(`== Logger \\(${ids.A.id}\\)\\n.*Crew: ΣΦΑΛΜΑ με τον server`));
       assert.doesNotMatch(out, /cannot join/);
     });
-    await test('server: leaving takes the entry and its Live log; an empty crew leaves the admin\'s list', () =>
+    await test('server: a player downloads their own data; leaving takes the entry and its Live log', () =>
       Admin.leaveTakesEverything(base, ADMIN, 'GONE-0001'));
     await test('server: feedback is kept without a name or an id, and only the admin reads it', () =>
       Admin.feedbackReachesOnlyTheAdmin(base, ADMIN));

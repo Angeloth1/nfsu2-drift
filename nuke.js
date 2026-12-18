@@ -1,6 +1,7 @@
 // The nuke, at the bottom of the options page (Danger zone). The player types a detonation code; the background
 // deletes everything this player has on the crew server and in this browser (background.js, nuke); the page blows
-// up, and what is left of it asks why. If the server does not answer, nothing is deleted anywhere: a dud, try again.
+// up, and what is left of it asks "X.x Bro, why?" over an ASCII film of a car hit by a nuke (nuke-film.js). If the
+// server does not answer, nothing is deleted anywhere: a dud, try again.
 // Text is set as text only, never as HTML (tools/safety.py, pages).
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -9,7 +10,7 @@
   const DEBRIS = ['#fff3b0', '#ffc65a', '#ff8a2a', '#ff5a1f', '#c0392b', '#5a4a42', '#2e2622'];
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  let code = '', server = '', firing = false;
+  let code = '', server = '', firing = false, stopFilm = null;
 
   function newCode() {
     const s = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => LETTERS[b % LETTERS.length]).join('');
@@ -127,15 +128,7 @@
       $('whyForm').hidden = true;
       $('afterNext').hidden = false;
     }
-    if (calm() || $('ash').childElementCount) return;
-    for (let i = 0; i < 45; i++) {
-      const s = document.createElement('i');
-      s.style.left = `${Math.random() * 100}%`;
-      s.style.opacity = String(0.2 + Math.random() * 0.5);
-      s.style.animationDuration = `${7 + Math.random() * 10}s`;
-      s.style.animationDelay = `${-Math.random() * 14}s`;
-      $('ash').appendChild(s);
-    }
+    if (!stopFilm) stopFilm = globalThis.NFSU2Film.play($('film'), calm());
   }
 
   $('whySend').addEventListener('click', async () => {
@@ -150,8 +143,12 @@
       $('afterNext').hidden = false;
       say('whyMsg', 'Ευχαριστούμε. Έφτασε, χωρίς όνομα.');
     } catch (e) {
-      $('whySend').disabled = false;
-      say('whyMsg', e.status === 429 ? 'Έστειλες ήδη αρκετά από αυτή τη σύνδεση: δοκίμασε ξανά σε μία ώρα.'
+      // A server older than 0.8.0 has no /feedback: 405 from the Worker, 501 from crew_server.py. Trying again is no use.
+      const old = [404, 405, 501].includes(e.status);
+      $('whySend').disabled = old;
+      if (old) $('afterNext').hidden = false;
+      say('whyMsg', old ? 'Ο server της crew δεν δέχεται ακόμα feedback: τρέχει παλιότερη έκδοση. Δεν στάλθηκε τίποτα.'
+        : e.status === 429 ? 'Έστειλες ήδη αρκετά από αυτή τη σύνδεση: δοκίμασε ξανά σε μία ώρα.'
         : `Δεν στάλθηκε (${e.message}). Δοκίμασε ξανά.`, true);
     }
   });

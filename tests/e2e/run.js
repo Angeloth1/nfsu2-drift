@@ -17,7 +17,7 @@ function extensionCopy() {
   const dir = path.join(tmp, 'ext');
   fs.mkdirSync(dir);
   for (const f of ['manifest.json', 'config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js',
-                   'format.js', 'sample.js', 'ext.js', 'options.html', 'options.js', 'nuke.js', 'log.html', 'log.js',
+                   'format.js', 'sample.js', 'ext.js', 'options.html', 'options.js', 'nuke.js', 'nuke-film.js', 'log.html', 'log.js',
                    'admin.html', 'admin.js']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
   // The settings a player would type in the options page, and access to the local crew server. That server is also
   // the one this build has in it (tools/build.py --crew-server), and the saved address is the same one with a '/' at
@@ -397,6 +397,33 @@ function chrome() {
     // background deletes Alex's entries and Live logs (the random identity's and the login's) and clears the browser;
     // what is left of the page sends the feedback; the admin page has nothing left of Alex.
     await cdp('Target.closeTarget', { targetId });
+
+    // Download my data, first: the file has Alex's entry and Live log from the crew server, and what the browser
+    // keeps, and none of the secrets.
+    const secrets = await inOptions(`chrome.storage.sync.get(['crewIdentity', 'crewLogin'])
+      .then((s) => [s.crewIdentity, s.crewLogin].filter(Boolean).map((w) => w.secret))`);
+    assert.ok(secrets.length >= 1, 'there are secrets to keep out');
+    const downloads = path.join(tmp, 'downloads');
+    fs.mkdirSync(downloads);
+    await cdp('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+    await inOptions("document.getElementById('exportData').click()");
+    let file = '';
+    for (let i = 0; i < 40 && !file; i++) {
+      await sleep(250);
+      file = fs.readdirSync(downloads).find((f) => /^nfsu2-drift-data-\d{4}-\d{2}-\d{2}\.json$/.test(f)) || '';
+    }
+    assert.ok(file, 'the file is downloaded: ' + await inOptions("document.getElementById('exportMsg').textContent"));
+    const raw = fs.readFileSync(path.join(downloads, file), 'utf8'), myData = JSON.parse(raw);
+    for (const secret of secrets) assert.ok(!raw.includes(secret), 'no secret in the file');
+    const alex = myData.crewServers.filter((e) => e.entry && e.entry.name === 'Alex');
+    assert.strictEqual(alex.length, 1, JSON.stringify(myData.crewServers));
+    assert.strictEqual(alex[0].crew, CODE);
+    assert.ok(myData.crewServers.some((e) => e.liveLog && e.liveLog.lines.length > 0), 'and the Live log');
+    assert.ok(myData.crewServers.every((e) => !e.error), JSON.stringify(myData.crewServers));
+    assert.ok(myData.thisBrowser.settings.crewIdentity && myData.thisBrowser.kept, 'and the browser\'s part');
+    assert.match(await inOptions("document.getElementById('exportMsg').textContent"), /^Κατέβηκε/);
+    console.log('ok   Download my data: the entry and the Live log from the server, the browser\'s part, no secrets');
+
     await inOptions("document.getElementById('nuke').click()");
     const det = await inOptions("document.getElementById('nukeCode').textContent");
     assert.match(det, /^[A-Z0-9]{3}-[A-Z0-9]{3}$/);
@@ -420,6 +447,12 @@ function chrome() {
     assert.ok(!Object.values(logsAfter).some((l) => l.name === 'Alex'), 'and Alex\'s Live logs are gone');
     assert.ok(Object.values(logsAfter).length > 0 || Object.values(gone || {}).length > 0, 'the others are still there');
     await sleep(2600);                                              // the blast is over
+    assert.match(await inOptions("document.querySelector('#aftermath h1').textContent"), /X\.x Bro, why\?/);
+    const film1 = await inOptions("document.getElementById('film').textContent");
+    await sleep(350);
+    const film2 = await inOptions("document.getElementById('film').textContent");
+    assert.strictEqual(film1.split('\n').length, 24, 'the film plays behind it');
+    assert.notStrictEqual(film1, film2, 'and moves');
     const shot5 = await cdp('Page.captureScreenshot', { format: 'png' }, os2.sessionId);
     fs.writeFileSync(out.replace(/\.png$/, '-nuke.png'), Buffer.from(shot5.data, 'base64'));
     await inOptions("document.getElementById('why').value = 'Δοκιμή e2e: γιατί όχι'; document.getElementById('whySend').click()");
