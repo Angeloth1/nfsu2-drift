@@ -140,3 +140,28 @@ $('test').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'nfsu2-test' });
   say(r && r.ok ? 'Στάλθηκε, κοίτα το κανάλι.' : `Δεν στάλθηκε (${(r && (r.error || r.status)) || 'σφάλμα'}).`, !(r && r.ok));
 });
+
+// Download my data: what the crew server and this browser keep (background.js, exportData), as a JSON file.
+$('exportData').addEventListener('click', async () => {
+  const show = (t, err) => { $('exportMsg').textContent = t; $('exportMsg').className = err ? 'err' : ''; };
+  $('exportData').disabled = true;
+  show('Μαζεύω…');
+  try {
+    const data = await chrome.runtime.sendMessage({ type: 'nfsu2-export' });
+    if (!data || data.error) throw new Error((data && data.error) || 'καμία απάντηση');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nfsu2-drift-data-${data.made.slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    const failed = data.crewServers.filter((s) => s.error).length, found = data.crewServers.length - failed;
+    show((found ? `Κατέβηκε: ${found === 1 ? 'η εγγραφή σου' : `${found} εγγραφές σου`} από τον server της crew`
+      : 'Κατέβηκε. Ο server της crew δεν έχει τίποτα για σένα') + ', και όσα κρατάει αυτός ο browser.'
+      + (failed ? ` Από ${failed === 1 ? 'έναν server' : `${failed} servers`} δεν ήρθαν: δες το «error» στο αρχείο.` : ''), failed > 0);
+  } catch (e) {
+    show(`Δεν έγινε (${e.message}).`, true);
+  } finally {
+    $('exportData').disabled = false;
+  }
+});

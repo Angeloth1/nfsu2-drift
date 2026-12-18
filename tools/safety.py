@@ -27,7 +27,7 @@ OPTIONAL_HOSTS = {'https://*/*', 'http://*/*'}         # the crew server the pla
 GAME_PAGES = {'https://nfsu2.xyz/*', 'https://www.nfsu2.xyz/*'}
 MANIFEST_KEYS = {'manifest_version', 'name', 'version', 'description', 'permissions', 'host_permissions',
                  'optional_host_permissions', 'background', 'content_scripts', 'options_ui', 'action'}
-EXTENSION_PAGES = ['options.js', 'log.js', 'admin.js', 'options.html', 'log.html', 'admin.html']
+EXTENSION_PAGES = ['options.js', 'nuke.js', 'nuke-film.js', 'log.js', 'admin.js', 'options.html', 'log.html', 'admin.html']
 
 SECRETS = [
     ('a Discord webhook', re.compile(r'discord(?:app)?\.com/api/webhooks/\d{15,}/[\w-]{20,}')),

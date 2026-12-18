@@ -78,7 +78,8 @@ def main():
 
     ext = json.loads((ROOT / 'manifest.json').read_text())
     names = ['config.js', 'core.js', 'crew.js', 'overlay.js', 'content.js', 'background.js', 'format.js',
-             'sample.js', 'ext.js', 'options.html', 'options.js', 'log.html', 'log.js', 'admin.html', 'admin.js']
+             'sample.js', 'ext.js', 'options.html', 'options.js', 'nuke.js', 'nuke-film.js', 'log.html', 'log.js',
+             'admin.html', 'admin.js']
     files = [(f, ROOT / f) for f in names]
     if args.crew_server:
         m = re.fullmatch(r'(https://[A-Za-z0-9.-]+(?::\d+)?|http://(?:127\.0\.0\.1|localhost)(?::\d+)?)/?',

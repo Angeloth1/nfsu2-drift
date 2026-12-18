@@ -5,10 +5,15 @@
 //   GET    /                                   -> {"ok": true}
 //   GET    /crews/{code}/members.json          -> the crew's members, each with "age" (ms) and "claimed"
 //   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
-//   DELETE /crews/{code}/members/{id}.json     -> leave the crew; header X-Crew-Secret
+//   GET    /crews/{code}/members/{id}.json     -> what the server keeps under this id ("Download my data"):
+//                                                 {"member": ..., "log": ...}; header X-Crew-Secret
+//   DELETE /crews/{code}/members/{id}.json     -> leave the crew: the entry and its Live log go; header X-Crew-Secret
 //                                                 (or X-Admin-Key: whoever runs the server removes any member)
+//   POST   /feedback                           <- {"text": ..., "v": "0.8.0"}: why a player pressed the nuke, kept
+//                                                 without a name, an id or an address
 //   GET    /admin/crews.json                   -> the crews, with X-Admin-Key
 //   GET    /crews/{code}/logs.json             -> the Live logs the crew's extensions sent, with X-Admin-Key
+//   GET    /admin/feedback.json                -> the feedback, newest first, with X-Admin-Key
 //
 // The admin key is made on the admin's computer from an admin name and a password (PBKDF2, as a player's login); the
 // server keeps only its SHA-256, the Worker secret ADMIN_KEY_HASH (tools/crew_admin.py set-password puts it there).
@@ -44,7 +49,11 @@ const LOG_LINES_PER_PUT = 30;
 const LOG_IDS = 24;              // members (or would-be members) with a log, per crew
 const LOG_SAVE_MS = 60 * 1000;   // new log lines are saved within a minute
 const WRONG_ADMIN_PER_HOUR = 10; // per address
-const NAME_HOLD_DAYS = 7;        // a name stays its first holder's until they leave or go this long without playing
+const FEEDBACK_CHARS = 1000;
+const FEEDBACK_KEEP = 200;       // the newest ones
+const FEEDBACK_DAYS = 90;
+const FEEDBACK_PER_HOUR = 5;     // per address
+const NAME_HOLD_DAYS = 7;       // a name stays its first holder's until they leave or go this long without playing
 const SAVE_MS = 10 * 60 * 1000;  // live state (what a member is doing now) is saved at least this often
 // How often the extensions ask (crew.js, Crew.due), in ms: race and roam while the crew is racing or roaming, rest
 // otherwise (the heartbeat), online: how long a member counts as online. The Worker variable PACE, JSON such as
@@ -120,6 +129,16 @@ function cleanLogs(raw, arrived) {
     if (text) out.push([arrived - int(e.a, 0, DAY_MS), text]);
   }
   return out;
+}
+
+// Feedback as it is kept (as clean_feedback): the text, its lines kept, cut short; the extension's version.
+const FEEDBACK_CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+function cleanFeedback(sent) {
+  if (!obj(sent) || typeof sent.text !== 'string') return null;
+  const text = sent.text.replace(/\r\n?/g, '\n').replace(FEEDBACK_CONTROL, ' ').replace(/\n{3,}/g, '\n\n').trim()
+    .slice(0, FEEDBACK_CHARS);
+  if (!text) return null;
+  return { text, v: typeof sent.v === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(sent.v) ? sent.v : '' };
 }
 
 async function sha256(text) {
@@ -345,16 +364,36 @@ export class CrewRoom extends DurableObject {
     return [200, { ok: true }];
   }
 
+  // Everything kept under this id in this crew, for the player who has its secret ("Download my data"). Each part
+  // only with the secret that wrote it; nothing there is fine too.
+  async mine(id, hash, addr) {
+    await this.ready;
+    if (this.locked(addr, id)) return [429, { error: 'too many wrong secrets for this member, try again in an hour' }];
+    const at = Date.now();
+    if (this.prune(at)) await this.save(true, at);
+    const member = this.members[id], log = this.logs[id];
+    if ((member && !(this.owners[id] && sameHash(this.owners[id], hash))) || (log && !sameHash(log.h, hash))) {
+      this.wrong(addr, id);
+      return [403, { error: 'this entry belongs to someone else' }];
+    }
+    return [200, { member: member ? { ...JSON.parse(JSON.stringify(member)), claimed: this.holdsName(id, member, at) } : null,
+                   log: log ? { name: log.n, lines: log.lines.map(([t, x]) => [new Date(t).toISOString(), x]) } : null }];
+  }
+
+  // Leaving deletes everything under this id in this crew: the entry and its Live log, each only with the secret
+  // that wrote it. Nothing there is fine too: a player who left already, or a nuke that asks every crew it knows.
   async remove(id, hash, addr) {
     await this.ready;
     if (this.locked(addr, id)) return [429, { error: 'too many wrong secrets for this member, try again in an hour' }];
-    if (!(id in this.members)) return [200, { ok: true }];
-    if (!this.owners[id] || !sameHash(this.owners[id], hash)) {
+    const member = id in this.members, log = this.logs[id];
+    if (!member && !log) return [200, { ok: true }];
+    if ((member && !(this.owners[id] && sameHash(this.owners[id], hash))) || (log && !sameHash(log.h, hash))) {
       this.wrong(addr, id);
       return [403, { error: 'this entry belongs to someone else' }];
     }
     delete this.members[id];
     delete this.owners[id];
+    if (log) { delete this.logs[id]; this.logDirty.add(id); }
     await this.save(true, Date.now());
     return [200, { ok: true }];
   }
@@ -399,11 +438,30 @@ export class Directory extends DurableObject {
   }
 }
 
+// ---- Feedback: why players pressed the nuke. Only the text and the extension's version: no name, id or address ----
+
+export class Feedback extends DurableObject {
+  async add(text, v) {
+    const at = Date.now();
+    // Keys sort by time, so a list is oldest first.
+    await this.ctx.storage.put(`f:${String(at).padStart(15, '0')}:${crypto.randomUUID().slice(0, 8)}`, { t: at, x: text, v });
+    const all = [...(await this.ctx.storage.list({ prefix: 'f:' })).entries()];
+    const old = all.filter(([, e], i) => i < all.length - FEEDBACK_KEEP || e.t < at - FEEDBACK_DAYS * DAY_MS).map(([k]) => k);
+    for (let i = 0; i < old.length; i += 128) await this.ctx.storage.delete(old.slice(i, i + 128));   // 128 at most a call
+  }
+  async list() {
+    const at = Date.now();
+    return [...(await this.ctx.storage.list({ prefix: 'f:', reverse: true })).values()]
+      .filter((e) => e.t >= at - FEEDBACK_DAYS * DAY_MS)
+      .map((e) => ({ age: Math.max(0, at - e.t), text: e.x, v: e.v }));
+  }
+}
+
 // ---- HTTP ----
 
 const HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, X-Crew-Secret, X-Admin-Key',
   'Access-Control-Max-Age': '600',
 };
@@ -425,6 +483,16 @@ function allowed(addr, burst) {
   return ok;
 }
 
+// The body of a PUT or a POST as text: { text }, or { refused: the reply to send }.
+async function readBody(request) {
+  const length = request.headers.get('Content-Length');
+  if (!length || !/^\d+$/.test(length)) return { refused: reply(411, { error: 'needs Content-Length' }) };
+  if (Number(length) > MAX_BODY) return { refused: reply(413, { error: 'too big' }) };
+  const text = await request.text();
+  if (text.length > MAX_BODY) return { refused: reply(413, { error: 'too big' }) };
+  return { text };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -437,6 +505,7 @@ export default {
     if (!allowed(addr, parseInt(env.BURST, 10) || BURST)) return reply(429, { error: 'slow down' });
     const path = url.search ? '' : url.pathname;
     const room = (code) => env.CREWS.get(env.CREWS.idFromName(code));
+    const feedbackBox = () => env.FEEDBACK.get(env.FEEDBACK.idFromName('all'));
     // The admin key: its SHA-256 must be the Worker secret ADMIN_KEY_HASH (tools/crew_admin.py set-password).
     // null when the request carries it, else the refusal.
     const adminRefused = async () => {
@@ -456,15 +525,35 @@ export default {
       if (path === '/' || path === '/health') return reply(200, { ok: true });
       const m = LIST_RE.exec(path);
       if (m) return reply(200, await room(m[1]).list());
+      const own = MEMBER_RE.exec(path);
+      if (own) {
+        const secret = request.headers.get('X-Crew-Secret') || '';
+        if (!SECRET_RE.test(secret)) return reply(401, { error: 'needs X-Crew-Secret' });
+        const [status, body] = await room(own[1]).mine(own[2], await sha256(secret), addr);
+        return reply(status, body);
+      }
       const logs = LOGS_RE.exec(path);
-      if (!logs && path !== '/admin/crews.json') return reply(404, { error: 'not found' });
+      if (!logs && path !== '/admin/crews.json' && path !== '/admin/feedback.json') return reply(404, { error: 'not found' });
       const refused = await adminRefused();
       if (refused) return refused;
       if (logs) return reply(200, await room(logs[1]).crewLogs());
+      if (path === '/admin/feedback.json') return reply(200, await feedbackBox().list());
       const out = {};
       const codes = (await env.DIRECTORY.get(env.DIRECTORY.idFromName('all')).list()).slice(0, 200);
       await Promise.all(codes.map(async (code) => { out[code] = await room(code).summary(); }));
       return reply(200, out);
+    }
+    if (request.method === 'POST' && path === '/feedback') {
+      const got = await readBody(request);
+      if (got.refused) return got.refused;
+      let sent;
+      try { sent = cleanFeedback(JSON.parse(got.text)); } catch (_) { return reply(400, { error: 'not json' }); }
+      if (!sent) return reply(400, { error: 'needs text' });
+      // The address only counts against the limit, in its Gate for an hour: it is not kept with the text.
+      const gate = env.GATES.get(env.GATES.idFromName(addr || 'unknown'));
+      if (!(await gate.allow('feedback', FEEDBACK_PER_HOUR))) return reply(429, { error: 'too much feedback from this address' });
+      await feedbackBox().add(sent.text, sent.v);
+      return reply(200, { ok: true });
     }
     if (request.method !== 'PUT' && request.method !== 'DELETE') return reply(405, { error: 'not allowed' });
 
@@ -487,14 +576,11 @@ export default {
       return reply(status, body);
     }
 
-    const length = request.headers.get('Content-Length');
-    if (!length || !/^\d+$/.test(length)) return reply(411, { error: 'needs Content-Length' });
-    if (Number(length) > MAX_BODY) return reply(413, { error: 'too big' });
-    const text = await request.text();
-    if (text.length > MAX_BODY) return reply(413, { error: 'too big' });
+    const got = await readBody(request);
+    if (got.refused) return got.refused;
     let member, lines;
     try {
-      const sent = JSON.parse(text);
+      const sent = JSON.parse(got.text);
       member = cleanMember(sent, Date.now());
       lines = member ? cleanLogs(obj(sent) ? sent.logs : null, member.updated) : [];
     } catch (_) {

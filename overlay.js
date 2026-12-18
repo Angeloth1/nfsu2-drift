@@ -40,6 +40,9 @@
   .score.muted { color: #888; font-weight: 600; font-size: 11px; }
   .sect { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, .12);
     font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #999; }
+  .page { float: right; padding: 0 4px; border-radius: 4px; letter-spacing: .02em; text-transform: none; color: #ddd;
+    cursor: pointer; }
+  .page:hover { background: rgba(255, 255, 255, .15); }
   .best { padding: 3px 0 1px; }
   .best .t { color: #ddd; font-size: 12px; }
   .best .r { color: #bbb; font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -65,8 +68,9 @@
   const TXT = {
     crew: 'Crew', tonight: 'Απόψε', roam: 'Free roam', roamBest: 'Free roam Best', same: 'ίδιος αγώνας',
     done: 'τερμάτισε', online: (k) => `● ${k}`, laps: (l) => (l === 1 ? '1 γύρος' : `${l} γύροι`),
-    offline: 'Ο server της crew δεν απαντάει', menu: 'στο μενού',
+    offline: 'Ο server της crew δεν απαντάει', menu: 'στο μενού', next: 'Επόμενη σελίδα',
   };
+  const PER_PAGE = 4, TONIGHT_MAX = 12;   // tonight's tracks: 4 to a page, at most 12 (as crew.js sends the widget)
 
   const SCALE_MIN = 0.5, SCALE_MAX = 2;
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -90,7 +94,7 @@
 
     // Where the board is: a corner from the settings, or where the player left it. A drag shows at once and holds
     // until the settings say the same (they come back with the next crew tick), or for 20 s.
-    let cfgNow = {}, local = null, scale = 1;
+    let cfgNow = {}, local = null, scale = 1, page = 0, last = null;
     function place() {
       let corner = cfgNow.corner || 'top-right', pos = cfgNow.pos, s = (cfgNow.scale || 100) / 100;
       if (local) {
@@ -118,6 +122,7 @@
       const area = holder.getBoundingClientRect(), r = board.getBoundingClientRect();
       if (!area.width || !area.height) return;
       const resize = e.composedPath()[0] === sizer;
+      const pager = e.composedPath()[0].classList && e.composedPath()[0].classList.contains('page');
       const start = { x: e.clientX, y: e.clientY, left: r.left - area.left, top: r.top - area.top, w: r.width,
                       h: r.height, scale };
       let moved = false;
@@ -147,6 +152,7 @@
         board.removeEventListener('pointercancel', end);
         board.classList.remove('moving');
         try { board.releasePointerCapture(ev.pointerId); } catch (_) { /* already released */ }
+        if (!moved && pager && last && ev.type === 'pointerup') { page++; render(last.state, last.cfg); return; }   // a click on «1/3 ▸»
         if (moved && local) {
           local.at = Date.now();
           if (onPlace) onPlace({ pos: local.pos, scale: local.scale });
@@ -159,6 +165,7 @@
 
     function render(state, cfg = {}) {
       cfgNow = cfg;
+      last = { state, cfg };
       place();
       board.style.setProperty('--accent', cfg.accent || '#c8f088');
       board.style.setProperty('--bg', String((cfg.opacity == null ? 78 : cfg.opacity) / 100));
@@ -202,8 +209,17 @@
         if (state.error) board.appendChild(h('div', 'note', TXT.offline));
         return;
       }
-      board.appendChild(h('div', 'sect', TXT.tonight));
-      for (const tr of b.tonight.slice(0, 4)) {
+      const tonight = b.tonight.slice(0, TONIGHT_MAX);
+      const pages = Math.max(1, Math.ceil(tonight.length / PER_PAGE));
+      page %= pages;
+      const sect = h('div', 'sect', TXT.tonight);
+      if (pages > 1) {
+        const pager = h('span', 'page', `${page + 1}/${pages} ▸`);
+        pager.title = TXT.next;
+        sect.appendChild(pager);
+      }
+      board.appendChild(sect);
+      for (const tr of tonight.slice(page * PER_PAGE, (page + 1) * PER_PAGE)) {
         const box = h('div', 'best');
         box.appendChild(h('div', 't', `${str(tr.name) || '—'} · ${TXT.laps(Number(tr.laps) || 0)}`));
         box.appendChild(ranking(tr.rows, tr.kind === 'drift' ? n : t));

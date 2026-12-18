@@ -179,6 +179,7 @@
   // What goes to the Drift Scoreboard widget: only what its crew board shows (names, tracks, laps, scores). No crew
   // code, no server, no times, no keys. A score hidden in the same race is already null in the board.
   const WIDGET_MSG = 'nfsu2crew';
+  const TONIGHT_MAX = 12;           // tracks of tonight that the boards can page through, 4 to a page
   function forWidget(board, meRacing, error) {
     const s = (x, max = 40) => String(x == null ? '' : x).slice(0, max);
     const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
@@ -191,7 +192,7 @@
           name: s(p.name, 24), me: !!p.me, mode: s(p.mode, 8), kind: s(p.kind, 10), track: s(p.track),
           lap: num(p.lap), laps: num(p.laps), score: p.score == null ? null : num(p.score), same: !!p.same,
           finished: !!p.finished })),
-        tonight: board.tonight.slice(0, 4).map((t) => ({ name: s(t.name), laps: num(t.laps), kind: s(t.kind, 10),
+        tonight: board.tonight.slice(0, TONIGHT_MAX).map((t) => ({ name: s(t.name), laps: num(t.laps), kind: s(t.kind, 10),
                                                           rows: t.rows.slice(0, 3).map(row) })),
         roam: board.roam.slice(0, 3).map(row),
       },
@@ -351,7 +352,34 @@
   async function leave(fetchFn, server, code, who) {
     const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'DELETE', credentials: 'omit',
       headers: { 'X-Crew-Secret': who.secret } }));
-    if (!res.ok && res.status !== 404) throw new Error(`crew leave ${res.status}`);
+    if (!res.ok && res.status !== 404) {
+      const e = new Error(`crew leave ${res.status}`);
+      e.status = res.status;          // 403: not this player's (the nuke goes on), 429: locked out for the hour
+      throw e;
+    }
+    return true;
+  }
+  // What the server keeps under this player's id in a crew ("Download my data"): { member, log }, each null when none.
+  async function mine(fetchFn, server, code, who) {
+    const res = await fetchFn(memberUrl(server, code, who.id), opts({ method: 'GET', credentials: 'omit', cache: 'no-store',
+      headers: { 'X-Crew-Secret': who.secret } }));
+    if (!res.ok) {
+      const e = new Error(`crew data ${res.status}`);
+      e.status = res.status;          // 404 or 405: a server older than 0.8.0
+      throw e;
+    }
+    const got = await res.json();
+    return { member: obj(got && got.member) ? got.member : null, log: obj(got && got.log) ? got.log : null };
+  }
+  // Why a player pressed the nuke, to the crew server's admin: the text and the extension's version, nothing else.
+  async function feedback(fetchFn, server, text, version) {
+    const res = await fetchFn(String(server).replace(/\/+$/, '') + '/feedback', opts({ method: 'POST', credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, v: version }) }));
+    if (!res.ok) {
+      const e = new Error(`feedback ${res.status}`);
+      e.status = res.status;
+      throw e;
+    }
     return true;
   }
   // Whether two addresses are the same crew server written differently: a '/' at the end, capitals in the host.
@@ -374,9 +402,9 @@
   const api = { ONLINE_MS, SAME_RACE_MS, codeOk, normCode, newCode, nameKey, nameHolder, newIdentity, identityOk,
                 LOGIN_MIN, deriveLogin, mergeMember, packBody, scrubLog, sameServer,
                 randomToken, sessionDay,
-                nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave,
+                nowFromCar, emptyMember, applyEvent, sameRace, cleanMembers, toLocalClock, buildBoard, pull, push, leave, mine, feedback,
                 PACE, cleanPace, due, eventKey, exchange,
-                serverOk, forWidget, WIDGET_MSG };
+                serverOk, forWidget, WIDGET_MSG, TONIGHT_MAX };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.NFSU2Crew = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

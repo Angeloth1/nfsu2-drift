@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "drift.scoreboard",
   "name": "Drift Scoreboard",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": "",
   "description": "Live drift scoreboard: score, drift, multiplier, pace against your best, final card. With the NFSU2 drift extension, your crew's board too.",
   "games": [
@@ -145,7 +145,7 @@
       "label": "Crew board",
       "type": "bool",
       "default": true,
-      "help": "Needs the NFSU2 drift browser extension with a crew code. Shows scores only, never positions."
+      "help": "Needs the NFSU2 drift extension with a crew code. Scores only, never positions. Hotkeys: right Alt (left Alt is nitro)."
     },
     {
       "key": "crewCorner",
@@ -195,6 +195,21 @@
       "id": "toggle",
       "label": "Show or hide the scoreboard",
       "default": "Alt+J"
+    },
+    {
+      "id": "crewToggle",
+      "label": "Show or hide the crew board",
+      "default": "Alt+C"
+    },
+    {
+      "id": "crewPage",
+      "label": "Crew board: next page of tonight's tracks",
+      "default": "Alt+0"
+    },
+    {
+      "id": "crewPagePrev",
+      "label": "Crew board: previous page of tonight",
+      "default": "Alt+9"
     }
   ]
 }

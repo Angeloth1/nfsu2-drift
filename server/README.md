@@ -63,7 +63,8 @@ python3 tools/crew_admin.py set-password --env test   # ο test server (nfsu2-cr
 - τις crews,
 - τα μέλη κάθε crew,
 - το Live log του καθενός,
-- κουμπί «Αφαίρεση».
+- κουμπί «Αφαίρεση»,
+- το feedback όσων πάτησαν το nuke, χωρίς όνομα.
 
 Ο κωδικός μένει μόνο όσο είναι ανοιχτή η σελίδα.
 
@@ -83,7 +84,7 @@ python3 tools/crew_admin.py https://… ΚΩΔΙΚΟΣ --remove ΟΝΟΜΑ…   
 στις ρυθμίσεις. Ο server κρατάει:
 - 200 γραμμές ανά μέλος, ως 200 χαρακτήρες η καθεμία,
 - logs για ως 24 μέλη ανά crew,
-- για 7 μέρες.
+- για 7 μέρες, ή μέχρι ο παίκτης να βγει από την crew: τότε σβήνεται μαζί με την εγγραφή του.
 
 Κρατάει και τα logs όποιου δεν μπόρεσε να μπει, για παράδειγμα επειδή το όνομα ήταν πιασμένο, γιατί αυτά είναι που
 χρειάζονται για bugs. Στο Cloudflare οι νέες γραμμές αποθηκεύονται μέσα σε ένα λεπτό.
@@ -141,6 +142,9 @@ python3 crew_server.py [--host 0.0.0.0] [--port N] [--file crews.json] [--trust-
 | `GET /` | `{"ok": true}`: για να δεις ότι τρέχει |
 | `GET /crews/{κωδικός}/members.json` | τα μέλη μιας crew, το καθένα με `age` (πόσα ms πριν ήρθε) και `claimed` (αν κρατάει το όνομά του) |
 | `PUT /crews/{κωδικός}/members/{id}.json` | ένα μέλος, με header `X-Crew-Secret` |
-| `DELETE /crews/{κωδικός}/members/{id}.json` | βγαίνεις από την crew, με header `X-Crew-Secret` |
+| `GET /crews/{κωδικός}/members/{id}.json` | «Κατέβασε τα δεδομένα μου»: η εγγραφή και το Live log σου εκεί, με header `X-Crew-Secret` |
+| `DELETE /crews/{κωδικός}/members/{id}.json` | βγαίνεις από την crew: σβήνονται η εγγραφή και το Live log σου εκεί, με header `X-Crew-Secret` |
+| `POST /feedback` | `{"text": …, "v": "0.8.0"}`: γιατί κάποιος πάτησε το nuke. Κρατιούνται μόνο το κείμενο (έως 1000 χαρακτήρες) και η έκδοση, τα 200 πιο πρόσφατα για 90 μέρες. Έως 5 την ώρα από κάθε διεύθυνση |
 | `GET /admin/crews.json` | οι crews (μέλη, logs, πότε φάνηκαν), με header `X-Admin-Key` |
 | `GET /crews/{κωδικός}/logs.json` | τα Live logs μιας crew, με header `X-Admin-Key` |
+| `GET /admin/feedback.json` | το feedback, τα νεότερα πρώτα, με header `X-Admin-Key` |

@@ -28,6 +28,47 @@
   .actions { margin-top: 28px; display: flex; gap: 8px; }
   #msg { margin-top: 14px; color: #c8f088; min-height: 1.5em; }
   #msg.err { color: #ff7a7a; }
+  .page a { color: #c8f088; }
+  #exportMsg { margin-top: 10px; color: #c8f088; min-height: 1.2em; } #exportMsg.err { color: #ff7a7a; }
+  /* The Danger zone and the nuke (nuke.js) */
+  .danger { margin-top: 48px; border: 1px solid #5a2323; border-radius: 8px; padding: 2px 16px 16px; background: #1a1111; }
+  .danger h2 { border: 0; margin: 14px 0 4px; padding: 0; color: #ff8a7a; }
+  button.nuke { background: #b3261e; color: #fff; }
+  button.nuke:hover:not(:disabled) { background: #d93025; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  dialog#nukeBox { max-width: 580px; background: #161111; color: #eee; border: 1px solid #7a2a2a; border-radius: 10px;
+    padding: 18px 22px; }
+  dialog#nukeBox::backdrop { background: rgba(0, 0, 0, .75); }
+  #nukeBox h2 { border: 0; margin: 0 0 8px; padding: 0; font-size: 20px; color: #ff8a7a; }
+  #nukeBox ul { padding-left: 20px; margin: 4px 0 12px; } #nukeBox li { margin: 4px 0; }
+  #nukeBox .warn { color: #f0c060; }
+  #nukeBox p { margin: 8px 0 4px; }
+  .code { font: 700 22px/1 ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .14em; color: #ffb4a8;
+    background: #2a1414; border: 1px dashed #b3261e; padding: 6px 10px; border-radius: 6px; display: inline-block; margin-left: 6px; }
+  #nukeInput { font: 700 20px ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .14em; text-transform: uppercase; }
+  #nukeCount { font: 900 56px/1.1 system-ui, sans-serif; color: #ff5a3c; text-align: center; }
+  #nukeCount:empty { display: none; }
+  #nukeMsg, #whyMsg { margin-top: 12px; color: #c8f088; min-height: 1.2em; } #nukeMsg.err, #whyMsg.err { color: #ff7a7a; }
+  canvas.blast { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 10; }
+  body.shake { animation: shake .7s cubic-bezier(.36, .07, .19, .97) both; }
+  @keyframes shake {
+    10%, 90% { transform: translate(-2px, 1px); } 20%, 80% { transform: translate(5px, -3px); }
+    30%, 50%, 70% { transform: translate(-9px, 6px) rotate(-.6deg); } 40%, 60% { transform: translate(9px, -6px) rotate(.6deg); }
+  }
+  /* What is left after the nuke: "X.x Bro, why?" over the ASCII film (nuke-film.js) */
+  body.ruined { background: radial-gradient(ellipse at 50% 60%, #3a1606 0%, #1a0c06 40%, #0b0908 75%) fixed; }
+  #film { position: fixed; left: 0; right: 0; top: 2vh; margin: 0; text-align: center; pointer-events: none;
+    font: 700 min(1.2vw, 2.05vh)/1.08 ui-monospace, "Cascadia Mono", Menlo, monospace; white-space: pre;
+    background: linear-gradient(180deg, #a3978e 6%, #ffd27a 34%, #ff8a2a 55%, #d2401a 76%, #6b2c18 90%);
+    -webkit-background-clip: text; background-clip: text; color: transparent; opacity: .85; }
+  .after-card { position: relative; z-index: 1; margin-top: max(50vh, 280px); background: rgba(16, 11, 9, .88);
+    border: 1px solid #3d2b22; border-radius: 10px; padding: 16px 22px 18px; backdrop-filter: blur(3px); }
+  #aftermath h1 { font: 900 36px/1.1 system-ui, sans-serif; margin: 0 0 6px; }
+  #aftermath h1 .xx { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; color: #ff7a3c; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; background: #1c1c1c; color: #eee; border: 1px solid #333;
+    border-radius: 6px; font: inherit; resize: vertical; margin-top: 6px; }
+  @media (prefers-reduced-motion: reduce) { body.shake { animation: none; } }
   /* Not in the browser as the extension (e.g. added to the game as a widget): only the note (ext.js). */
   .not-ext { display: none; }
   html:not(.ext), html:not(.ext) body { background: transparent !important; }
@@ -43,7 +84,8 @@
   edge://extensions (Load unpacked) · στα Widgets μπαίνει μόνο το nfsu2-scoreboard.zip.</div>
 <div class="page">
 <h1>NFSU2 drift</h1>
-<p class="hint">Η crew σου μέσα στο παιχνίδι, και τα αποτελέσματά σου στο Discord. · <a href="log.html" target="_blank" style="color:#c8f088">Live log</a></p>
+<p class="hint">Η crew σου μέσα στο παιχνίδι, και τα αποτελέσματά σου στο Discord. · <a href="log.html" target="_blank">Live log</a>
+  · <a href="https://github.com/Angeloth1/nfsu2-drift/blob/main/PRIVACY.md" target="_blank" rel="noopener">Απόρρητο</a></p>
 
 <div class="welcome" id="welcome" hidden>
   Καλώς ήρθες! Γράψε το όνομά σου στο παιχνίδι και τον κωδικό της crew σου, και πάτα <b>Αποθήκευση</b>.
@@ -93,9 +135,10 @@
 <label for="crewScale">Μέγεθος (%)</label>
 <input type="number" id="crewScale" min="50" max="200" step="5">
 <div class="row"><input type="checkbox" id="crewCompact"><label for="crewCompact">Μέσα σε αγώνα μόνο το «ποιος παίζει τώρα»</label></div>
-<div class="row"><input type="checkbox" id="sendLogs"><label for="sendLogs">Στέλνω το Live log μου στον admin του server</label></div>
-<small>Για να βρίσκονται τα bugs. Πηγαίνει μαζί με τα σκορ, χωρίς webhook και χωρίς κωδικούς άλλων crews, και το
-  βλέπει μόνο ο admin του server της crew. Μένει 7 μέρες.</small>
+<div class="row"><input type="checkbox" id="shareLog"><label for="shareLog">Στέλνω το Live log μου στον admin του server</label></div>
+<small>Κλειστό, εκτός αν το ανοίξεις εσύ. Βοηθάει να βρίσκονται τα bugs. Πηγαίνει μαζί με τα σκορ, χωρίς webhook και
+  χωρίς κωδικούς άλλων crews, και το βλέπει μόνο ο admin του server της crew. Μένει 7 μέρες, ή μέχρι να βγεις από
+  την crew.</small>
 
 <h2>Discord (προαιρετικό)</h2>
 <label for="webhook">Webhook του καναλιού</label>
@@ -119,9 +162,69 @@
   <button id="test" class="ghost">Δοκιμαστικό μήνυμα στο Discord</button>
 </div>
 <div id="msg"></div>
+
+<h2>Τα δεδομένα μου</h2>
+<p class="hint">Ό,τι κρατάει για σένα ο server της crew και αυτός ο browser, σε ένα αρχείο JSON, χωρίς τα κλειδιά
+  (secrets). Τι κρατάμε, γιατί και για πόσο: <a href="https://github.com/Angeloth1/nfsu2-drift/blob/main/PRIVACY.md" target="_blank" rel="noopener">πολιτική απορρήτου</a>.</p>
+<button type="button" class="ghost" id="exportData">⬇ Κατέβασε τα δεδομένα μου</button>
+<div id="exportMsg" role="status"></div>
+
+<section class="danger">
+  <h2>☢ Danger zone</h2>
+  <p class="hint">Σβήνει για πάντα ό,τι έχει η επέκταση για σένα, στον server της crew και σε αυτόν τον browser.</p>
+  <button type="button" id="nuke" class="nuke">☢ Nuke: σβήσε τα πάντα</button>
+</section>
+
+<dialog id="nukeBox">
+  <h2>☢ Είσαι σίγουρος;</h2>
+  <p>Δεν γυρνάει πίσω. Σβήνονται για πάντα:</p>
+  <ul>
+    <li><b>Στον server της crew:</b> η εγγραφή σου, τα σκορ της βραδιάς και το Live log σου. Το όνομά σου ελευθερώνεται
+      και μπορεί να το πάρει άλλος.</li>
+    <li><b>Σε αυτόν τον browser:</b> οι ρυθμίσεις, ο κωδικός της crew, ο κωδικός για το όνομά σου, τα best, το ιστορικό
+      αγώνων, το Live log και οι εγγραφές.</li>
+  </ul>
+  <p class="warn"><b>Πρόσεξε:</b></p>
+  <ul class="warn">
+    <li>Οι ρυθμίσεις σβήνονται και σε όσους υπολογιστές συγχρονίζουν το ίδιο προφίλ του browser.</li>
+    <li>Τα μηνύματα που έχουν ήδη σταλεί στο Discord μένουν. Αυτά τα σβήνεις από το Discord.</li>
+    <li>Αν έχεις την επέκταση και σε άλλον υπολογιστή με το ίδιο όνομα και κωδικό, πάτα το nuke κι εκεί ή βγάλε την
+      επέκταση. Αλλιώς, στο επόμενο παιχνίδι γράφει ξανά το όνομά σου στην crew.</li>
+  </ul>
+  <label for="nukeInput">Για να πυροδοτήσεις, γράψε τον κωδικό <span class="code" id="nukeCode"></span></label>
+  <input type="text" id="nukeInput" maxlength="9" autocomplete="off" spellcheck="false">
+  <div id="nukeCount" aria-live="assertive"></div>
+  <div class="actions">
+    <button type="button" id="nukeGo" class="nuke" disabled>☢ Πυροδότηση</button>
+    <button type="button" id="nukeCancel" class="ghost">Άκυρο</button>
+  </div>
+  <div id="nukeMsg" role="status"></div>
+</dialog>
+</div>
+
+<div id="aftermath" hidden>
+  <pre id="film" aria-hidden="true"></pre>
+  <div class="after-card">
+    <h1><span class="xx">X.x</span> Bro, why?</h1>
+    <p class="hint">Όλα σβήστηκαν: server, browser, τα πάντα. Πες μας τι σε έδιωξε, να το φτιάξουμε.</p>
+    <div id="whyForm">
+      <label for="why" class="sr">Τι σε έκανε να πατήσεις το nuke;</label>
+      <textarea id="why" rows="4" maxlength="1000" placeholder="Τι σε έκανε να πατήσεις το nuke;"></textarea>
+      <small>Πηγαίνει στον admin χωρίς όνομα και χωρίς id: μόνο το κείμενο και η έκδοση της επέκτασης.</small>
+      <div class="actions">
+        <button type="button" id="whySend">Στείλε</button>
+        <button type="button" id="whySkip" class="ghost">Όχι, ευχαριστώ</button>
+      </div>
+    </div>
+    <div id="whyMsg" role="status"></div>
+    <p class="hint" id="afterNext" hidden>Αν θες να ξαναρχίσεις, κάνε ανανέωση στη σελίδα. Αλλιώς, βγάλε την επέκταση
+      από το chrome://extensions (ή edge://extensions, about:addons στον Firefox).</p>
+  </div>
 </div>
 <script src="config.js"></script>
 <script src="crew.js"></script>
 <script src="options.js"></script>
+<script src="nuke-film.js"></script>
+<script src="nuke.js"></script>
 </body>
 </html>

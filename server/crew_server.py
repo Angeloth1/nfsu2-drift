@@ -11,10 +11,15 @@ else 8787. The crews are kept in --file (default crews.json beside this script, 
   GET    /crews/{code}/members.json          -> the crew's members (each with "age": ms since its last update,
                                                 and "claimed": whether it holds its name)
   PUT    /crews/{code}/members/{id}.json     <- one member; header X-Crew-Secret -> {"ok": true, "members": ...}
-  DELETE /crews/{code}/members/{id}.json     -> leave the crew; header X-Crew-Secret
+  GET    /crews/{code}/members/{id}.json     -> what the server keeps under this id ("Download my data"):
+                                                {"member": ..., "log": ...}; header X-Crew-Secret
+  DELETE /crews/{code}/members/{id}.json     -> leave the crew: the entry and its Live log go; header X-Crew-Secret
                                                 (or X-Admin-Key: whoever runs the server removes any member)
+  POST   /feedback                           <- {"text": ..., "v": "0.8.0"}: why a player pressed the nuke, kept
+                                                without a name, an id or an address
   GET    /admin/crews.json                   -> the crews, with X-Admin-Key
   GET    /crews/{code}/logs.json             -> the Live logs the crew's extensions sent, with X-Admin-Key
+  GET    /admin/feedback.json                -> the feedback, newest first, with X-Admin-Key
 
 The admin key is made on the admin's computer from an admin name and a password (PBKDF2, as a player's login); the
 server keeps only its SHA-256, the CREW_ADMIN_HASH environment variable (tools/crew_admin.py set-password --print
@@ -63,6 +68,10 @@ LOG_LINE_CHARS = 200
 LOG_LINES_PER_PUT = 30
 LOG_IDS = 24                 # members (or would-be members) with a log, per crew
 WRONG_ADMIN_PER_HOUR = 10    # per address
+FEEDBACK_CHARS = 1000
+FEEDBACK_KEEP = 200          # the newest ones
+FEEDBACK_DAYS = 90
+FEEDBACK_PER_HOUR = 5        # per address
 ADMIN_HASH = re.compile(r'[0-9a-f]{64}')    # the SHA-256 of the admin key, as CREW_ADMIN_HASH holds it
 NAME_HOLD_DAYS = 7           # a name stays its first holder's until they leave or go this long without playing
 FLUSH_S = 5
@@ -162,6 +171,22 @@ def clean_logs(raw, arrived):
     return out
 
 
+_FEEDBACK_CONTROL = re.compile(r'[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+VERSION = re.compile(r'\d{1,3}\.\d{1,3}\.\d{1,3}')
+
+
+def clean_feedback(sent):
+    """Feedback as it is kept: the text, its lines kept, cut short; the extension's version. None when there is none."""
+    if not isinstance(sent, dict) or not isinstance(sent.get('text'), str):
+        return None
+    text = re.sub(r'\r\n?', '\n', sent['text'])
+    text = re.sub(r'\n{3,}', '\n\n', _FEEDBACK_CONTROL.sub(' ', text)).strip()[:FEEDBACK_CHARS]
+    if not text:
+        return None
+    v = sent.get('v')
+    return {'text': text, 'v': v if isinstance(v, str) and VERSION.fullmatch(v) else ''}
+
+
 # One name per crew. Two names are the same when they differ only in case, accents, spaces or symbols, or in
 # letters that look alike (Greek or Cyrillic letters that look Latin, I l 1 i, O 0). crew.js has the same rule.
 LOOKS = 'αβγεζηικμνοπρτυχωςавекмнорстухіјѕһԁӏi10'
@@ -188,12 +213,14 @@ class Store:
         self.path, self.max_crews, self.hold_ms = path, max_crews, hold_days * 86400 * 1000
         self.lock, self.dirty = threading.Lock(), False
         self.crews, self.owners, self.logs = {}, {}, {}
+        self.feedback = []           # [[time, text, version]], oldest first: no name, id or address
         if path and os.path.exists(path):
             with open(path) as f:
                 data = json.load(f)
             if isinstance(data, dict) and data.get('v') == 2:
                 self.crews, self.owners = data.get('crews') or {}, data.get('owners') or {}
                 self.logs = data.get('logs') or {}
+                self.feedback = data.get('feedback') or []
             elif isinstance(data, dict):                     # the first format: crews only, nobody owns an entry
                 self.crews = data
 
@@ -294,15 +321,53 @@ class Store:
         return None
 
     def delete(self, code, key, secret):
+        """Leaving: deletes everything under this id in this crew, the entry and its Live log, each only with the
+        secret that wrote it. Nothing there is fine too: a player who left already, or a nuke that asks every crew
+        it knows."""
         h = secret_hash(secret)
         with self.lock:
             owner = self.owners.get(code, {}).get(key)
-            if key not in self.crews.get(code, {}):
-                return None
-            if not owner or not hmac.compare_digest(owner, h):
+            member, log = key in self.crews.get(code, {}), self.logs.get(code, {}).get(key)
+            if (member and not (owner and hmac.compare_digest(owner, h))) or \
+                    (log and not hmac.compare_digest(log['h'], h)):
                 return 403, 'this entry belongs to someone else'
-            self._drop(code, key)
+            if member:
+                self._drop(code, key)
+            if log:
+                del self.logs[code][key]
+                if not self.logs[code]:
+                    del self.logs[code]
+                self.dirty = True
         return None
+
+    def mine(self, code, key, secret, at):
+        """Everything kept under this id in this crew, for the player who has its secret ("Download my data"):
+        (403, error) when a part belongs to another secret, else (200, {"member": ..., "log": ...})."""
+        h = secret_hash(secret)
+        with self.lock:
+            owner = self.owners.get(code, {}).get(key)
+            member, log = self.crews.get(code, {}).get(key), self.logs.get(code, {}).get(key)
+            if (member and not (owner and hmac.compare_digest(owner, h))) or \
+                    (log and not hmac.compare_digest(log['h'], h)):
+                return 403, 'this entry belongs to someone else'
+            out = {'member': None, 'log': None}
+            if member:
+                out['member'] = dict(json.loads(json.dumps(member)), claimed=self.holds_name(code, key, member, at))
+            if log:
+                out['log'] = {'name': log['n'], 'lines': [[time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t / 1000))
+                                                           + '.%03dZ' % (t % 1000), x] for t, x in log['lines']]}
+            return 200, out
+
+    def add_feedback(self, text, version, at):
+        with self.lock:
+            cutoff = at - FEEDBACK_DAYS * 86400 * 1000
+            self.feedback = [f for f in self.feedback if f[0] >= cutoff][-(FEEDBACK_KEEP - 1):] + [[at, text, version]]
+            self.dirty = True
+
+    def feedback_list(self, at):
+        cutoff = at - FEEDBACK_DAYS * 86400 * 1000
+        with self.lock:
+            return [{'age': max(0, at - t), 'text': x, 'v': v} for t, x, v in reversed(self.feedback) if t >= cutoff]
 
     def _drop(self, code, key):
         self.crews.get(code, {}).pop(key, None)
@@ -330,8 +395,8 @@ class Store:
         with self.lock:
             if not (self.path and self.dirty):
                 return
-            text = json.dumps({'v': 2, 'crews': self.crews, 'owners': self.owners, 'logs': self.logs},
-                              separators=(',', ':'))
+            text = json.dumps({'v': 2, 'crews': self.crews, 'owners': self.owners, 'logs': self.logs,
+                               'feedback': self.feedback}, separators=(',', ':'))
             self.dirty = False
         tmp = self.path + '.tmp'
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # codes inside: readable by us only
@@ -408,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def cors(self):
         self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, PUT, DELETE, OPTIONS')
+        self.send_header('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Crew-Secret, X-Admin-Key')
         self.send_header('Access-Control-Max-Age', '600')
 
@@ -477,13 +542,60 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(rf'/crews/({CODE})/members\.json', self.path)
         if m:
             return self.reply(200, self.store.members(m.group(1), now_ms()))
+        if re.fullmatch(rf'/crews/({CODE})/members/({KEY})\.json', self.path):
+            target = self.member_path()
+            if not target:
+                return
+            code, key, secret = target
+            if self.limiter.locked(self.addr(), (code, key)):
+                return self.reply(429, {'error': 'too many wrong secrets for this member, try again in an hour'})
+            self.store.prune(now_ms())
+            status, body = self.store.mine(code, key, secret, now_ms())
+            if status == 403:
+                self.limiter.wrong(self.addr(), (code, key))
+                return self.reply(403, {'error': body})
+            return self.reply(200, body)
         logs = re.fullmatch(rf'/crews/({CODE})/logs\.json', self.path)
-        if logs or self.path == '/admin/crews.json':
+        if logs or self.path in ('/admin/crews.json', '/admin/feedback.json'):
             if not self.admin_ok():
                 return
+            if self.path == '/admin/feedback.json':
+                return self.reply(200, self.store.feedback_list(now_ms()))
             return self.reply(200, self.store.crew_logs(logs.group(1), now_ms()) if logs
                               else self.store.crew_list(now_ms()))
         self.reply(404, {'error': 'not found'})
+
+    def read_json(self):
+        """The body of a PUT or a POST, parsed; None when a refusal was sent."""
+        length = self.headers.get('Content-Length')
+        if not length or not length.isdigit():
+            self.reply(411, {'error': 'needs Content-Length'})
+            return None
+        if int(length) > MAX_BODY:
+            self.reply(413, {'error': 'too big'})
+            return None
+        try:
+            return {'body': json.loads(self.rfile.read(int(length)))}
+        except Exception:                                    # not JSON, nested too deep, cut short
+            self.reply(400, {'error': 'not json'})
+            return None
+
+    def do_POST(self):
+        if self.limited():
+            return
+        if self.path != '/feedback':
+            return self.reply(405, {'error': 'not allowed'})
+        got = self.read_json()
+        if got is None:
+            return
+        sent = clean_feedback(got['body'])
+        if not sent:
+            return self.reply(400, {'error': 'needs text'})
+        # The address only counts against the limit, for an hour: it is not kept with the text.
+        if not self.limiter.made_new(self.addr(), 'feedback', FEEDBACK_PER_HOUR):
+            return self.reply(429, {'error': 'too much feedback from this address'})
+        self.store.add_feedback(sent['text'], sent['v'], now_ms())
+        self.reply(200, {'ok': True})
 
     def do_PUT(self):
         if self.limited():

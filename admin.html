@@ -28,6 +28,9 @@
     border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; max-height: 60vh; overflow: auto; }
   #lines .t { color: #777; }
   #lines .err { color: #ff7a7a; }
+  .fb { background: #181818; border: 1px solid #2a2a2a; border-radius: 8px; padding: 8px 12px; margin: 6px 0; }
+  .fb .text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+  .fb .muted { font-size: 12px; }
   /* Not in the browser as the extension (e.g. added to the game as a widget): only the note (ext.js). */
   .not-ext { display: none; }
   html:not(.ext), html:not(.ext) body { background: transparent !important; }
@@ -72,6 +75,9 @@
     <h2 id="linesTitle" hidden></h2>
     <div id="lines" hidden></div>
   </div>
+  <h2>Feedback από το nuke</h2>
+  <p class="hint">Γιατί πάτησαν το nuke όσοι απάντησαν. Χωρίς όνομα και χωρίς id, μένει 90 μέρες.</p>
+  <div id="feedback"></div>
 </div>
 </div>
 <script src="config.js"></script>

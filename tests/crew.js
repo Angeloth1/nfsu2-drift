@@ -241,6 +241,17 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
     assert.strictEqual(C.forWidget(null, false, true).board, null);
   });
 
+  await test('to the widget: up to 12 of tonight\'s tracks, for the board\'s pages of 4 (not only the first 4)', () => {
+    const best = {};
+    for (let i = 0; i < 14; i++) best[`${4100 + i}|3|0`] = { n: `Track ${i}`, l: 3, k: 'drift', s: 1000 + i, c: 'x', t: i };
+    const b = C.buildBoard({ A: { name: 'A', day: '2026-12-15', updated: T0, roam: 0, best } }, 'A', { mode: 'idle' }, T0);
+    assert.strictEqual(b.tonight.length, 14);
+    const sent = C.forWidget(b, false, false).board.tonight;
+    assert.strictEqual(sent.length, C.TONIGHT_MAX);
+    assert.strictEqual(C.TONIGHT_MAX, 12);
+    assert.deepStrictEqual(sent.slice(0, 2).map((t) => t.name), ['Track 13', 'Track 12']);   // the latest first
+  });
+
   await test('between two requests the board keeps who was online when the crew was fetched', async () => {
     const members = { me: { name: 'Me', day: '2026-12-15', updated: T0, best: {}, roam: 0 },
                       d: { name: 'Dimitris', day: '2026-12-15', updated: T0 - 40000, now: race({}), best: {}, roam: 0 } };
@@ -418,6 +429,10 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.match(out, new RegExp(`== Logger \\(${ids.A.id}\\)\\n.*Crew: ΣΦΑΛΜΑ με τον server`));
       assert.doesNotMatch(out, /cannot join/);
     });
+    await test('server: a player downloads their own data; leaving takes the entry and its Live log', () =>
+      Admin.leaveTakesEverything(base, ADMIN, 'GONE-0001'));
+    await test('server: feedback is kept without a name or an id, and only the admin reads it', () =>
+      Admin.feedbackReachesOnlyTheAdmin(base, ADMIN));
     await test('server: 10 wrong admin keys lock an address out', () => Admin.adminLockout(base, ADMIN));
     await test('server: a client that says nothing is cut off', async () => {
       const r = await raw(base, '', 4000);
@@ -456,6 +471,7 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
   try {
     await test('server: logs are kept in the file', async () => {
       logIds = await Admin.logsReachOnlyTheAdmin(base, ADMIN, 'LOGS-0002');
+      await Admin.feedbackReachesOnlyTheAdmin(base, ADMIN);
       await new Promise((r) => setTimeout(r, 5500));                 // saved every 5 s
     });
     await test('server: a crew holds 16 members', async () => {
@@ -496,6 +512,7 @@ const end = (score, o = {}) => ({ type: 'race-end', summary: { kind: 'drift', na
       assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
       assert.ok(!fs.readFileSync(file, 'utf8').includes(team[0].secret), 'the file keeps hashes, not secrets');
       await Admin.logsKept(base, ADMIN, 'LOGS-0002', logIds);
+      await Admin.feedbackKept(base, ADMIN, 5);
     });
   } finally {
     await stop(proc);
